@@ -47,7 +47,8 @@ class DispatchRaceIT {
   restaurant=UUID.randomUUID().toString();customer=UUID.randomUUID().toString();rider=newRider();
   orders.db.update("INSERT INTO restaurants(id,lat,lng,evaluation) VALUES (?::uuid,0,0,true)",restaurant);
  }
- String newRider(){String id=UUID.randomUUID().toString();orders.db.update("INSERT INTO riders(id,capacity,evaluation) VALUES (?::uuid,2,true)",id);return id;}
+ String newRider(){return newRider(2);}
+ String newRider(int capacity){String id=UUID.randomUUID().toString();orders.db.update("INSERT INTO riders(id,capacity,evaluation) VALUES (?::uuid,?,true)",id,capacity);return id;}
  Actor customer(){return new Actor(customer,"customer",true,null);}
  Actor restaurant(){return new Actor(restaurant,"restaurant",true,null);}
  Actor rider(String id){return new Actor(id,"rider",true,null);}
@@ -78,6 +79,17 @@ class DispatchRaceIT {
   parallel(2,i->dispatch.accept(rider,Json.str(pending.get(i).get("id")),rider(rider)));
   assertEquals(2,count("SELECT assigned+reserved FROM riders WHERE id=?::uuid",rider));
   assertEquals(2,count("SELECT count(*) FROM assignments WHERE rider_id=?::uuid AND status='ACTIVE'",rider));
+ }
+ @Test void riderCapacityAboveTwoIsUsedAndNeverExceeded()throws Exception{
+  String big=newRider(3);var ids=new ArrayList<String>();for(int i=0;i<8;i++)ids.add(ready());
+  parallel(ids.size(),i->dispatch.offer(ids.get(i),List.of(candidate(big,0))));
+  var pending=orders.db.rows("SELECT id FROM offers WHERE rider_id=?::uuid AND status='PENDING'",big);assertEquals(3,pending.size());
+  parallel(3,i->dispatch.accept(big,Json.str(pending.get(i).get("id")),rider(big)));
+  assertEquals(3,count("SELECT assigned FROM riders WHERE id=?::uuid",big));
+  assertEquals(List.of(0,1,2),orders.db.rows("SELECT route_position FROM orders WHERE rider_id=?::uuid ORDER BY route_position",big).stream().map(x->x.get("route_position")).toList());
+  for(var o:orders.db.rows("SELECT id FROM orders WHERE rider_id=?::uuid",big))orders.status(Json.str(o.get("id")),"PICKED_UP","test",rider(big));
+  for(var o:orders.db.rows("SELECT id FROM orders WHERE rider_id=?::uuid",big))orders.status(Json.str(o.get("id")),"DELIVERED","test",rider(big));
+  assertEquals(0,count("SELECT reserved+assigned FROM riders WHERE id=?::uuid",big));
  }
  @Test void expiredOfferIsRejectedAndNextRiderGetsOffer(){
   String id=ready(),next=newRider();var candidates=List.of(candidate(rider,0),candidate(next,1));dispatch.offer(id,candidates);String old=offer(id);

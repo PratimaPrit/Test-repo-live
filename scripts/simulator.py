@@ -27,7 +27,7 @@ def is_replayed_location(method, path, body, status, data, uncertain_previous_at
 
 def validate_workload(data):
     reserved, assigned = data["reserved"], data["assigned"]
-    if min(reserved, assigned) < 0 or reserved + assigned > min(data["capacity"], 2):
+    if min(reserved, assigned) < 0 or reserved + assigned > data["capacity"]:
         raise AssertionError(f"Rider capacity violation: {data}")
     if reserved != data["pending_offers"] or assigned != data["active_assignments"]:
         raise AssertionError(f"Rider counters disagree with database records: {data}")
