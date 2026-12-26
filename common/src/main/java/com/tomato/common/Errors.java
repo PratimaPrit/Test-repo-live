@@ -4,7 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.*;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.dao.*;
@@ -13,12 +13,17 @@ import java.util.Map;
 
 @RestControllerAdvice
 public class Errors {
-    public static Map<String,Object> body(String code,String message,String requestId) {
-        return Json.map("error",Json.map("code",code,"message",message,"details",Map.of(),"request_id",requestId));
+    public static Map<String,Object> body(String code,String message,String requestId) { return body(code,message,null,requestId); }
+    /** The one error format. {@code details.field} names the field or header at fault, if there is one. */
+    public static Map<String,Object> body(String code,String message,String field,String requestId) {
+        return Json.map("error",Json.map("code",code,"message",message,"details",field==null?Map.of():Map.of("field",field),"request_id",requestId));
     }
-    @ExceptionHandler(ApiException.class) ResponseEntity<?> expected(ApiException e,HttpServletRequest r) { return ResponseEntity.status(e.status).body(body(e.code,e.getMessage(),(String)r.getAttribute("request_id"))); }
-    @ExceptionHandler({HttpMessageNotReadableException.class,MethodArgumentNotValidException.class,MethodArgumentTypeMismatchException.class,org.springframework.web.bind.MissingRequestHeaderException.class,org.springframework.web.bind.MissingServletRequestParameterException.class,org.springframework.web.method.annotation.HandlerMethodValidationException.class})
-    ResponseEntity<?> invalid(Exception e,HttpServletRequest r) { return ResponseEntity.badRequest().body(body("INVALID_INPUT","Invalid request body, field, or header.",(String)r.getAttribute("request_id"))); }
+    private static ResponseEntity<?> invalid(String field,String message,HttpServletRequest r) { return ResponseEntity.badRequest().body(body("INVALID_INPUT",message,field,(String)r.getAttribute("request_id"))); }
+    @ExceptionHandler(ApiException.class) ResponseEntity<?> expected(ApiException e,HttpServletRequest r) { return ResponseEntity.status(e.status).body(body(e.code,e.getMessage(),e.field,(String)r.getAttribute("request_id"))); }
+    @ExceptionHandler(MissingRequestHeaderException.class) ResponseEntity<?> header(MissingRequestHeaderException e,HttpServletRequest r) { return invalid(e.getHeaderName(),e.getHeaderName()+" header is required.",r); }
+    @ExceptionHandler(MissingServletRequestParameterException.class) ResponseEntity<?> parameter(MissingServletRequestParameterException e,HttpServletRequest r) { return invalid(e.getParameterName(),e.getParameterName()+" is required.",r); }
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class) ResponseEntity<?> mismatch(MethodArgumentTypeMismatchException e,HttpServletRequest r) { return invalid(e.getName(),e.getName()+" has the wrong type.",r); }
+    @ExceptionHandler(HttpMessageNotReadableException.class) ResponseEntity<?> unreadable(Exception e,HttpServletRequest r) { return invalid(null,"Request body must be a valid JSON object.",r); }
     @ExceptionHandler(EmptyResultDataAccessException.class) ResponseEntity<?> missing(Exception e,HttpServletRequest r) { return ResponseEntity.status(404).body(body("NOT_FOUND","Resource not found.",(String)r.getAttribute("request_id"))); }
     @ExceptionHandler(NoResourceFoundException.class) ResponseEntity<?> route(Exception e,HttpServletRequest r) { return ResponseEntity.status(404).body(body("NOT_FOUND","Endpoint not found.",(String)r.getAttribute("request_id"))); }
     @ExceptionHandler(DataIntegrityViolationException.class) ResponseEntity<?> conflict(Exception e,HttpServletRequest r) { return ResponseEntity.status(409).body(body("CONFLICT","The operation conflicts with existing data.",(String)r.getAttribute("request_id"))); }

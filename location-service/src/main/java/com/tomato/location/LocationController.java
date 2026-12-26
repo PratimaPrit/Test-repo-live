@@ -1,6 +1,9 @@
 package com.tomato.location;
 
 import com.tomato.common.*;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -18,7 +21,9 @@ public class LocationController {
  private static String scope(boolean eval){return eval?"{eval}":"{live}";}
  private final DefaultRedisScript<Long> update=new DefaultRedisScript<>("local t=redis.call('TIME'); local now=t[1]*1000+math.floor(t[2]/1000); local old=redis.call('HGET',KEYS[1],'recorded'); if ARGV[5]~='' and old and tonumber(ARGV[5])<tonumber(old) then return 0 end; local session=redis.call('HGET',KEYS[1],'session'); local seq=redis.call('HGET',KEYS[1],'sequence'); if ARGV[6]~='' and session==ARGV[6] and seq and tonumber(ARGV[7])<=tonumber(seq) then return 0 end; redis.call('HSET',KEYS[1],'lat',ARGV[2],'lng',ARGV[3],'seen',now,'evaluation',ARGV[4]); if ARGV[5]~='' then redis.call('HSET',KEYS[1],'recorded',ARGV[5]) end; if ARGV[6]~='' then redis.call('HSET',KEYS[1],'session',ARGV[6],'sequence',ARGV[7]) end; redis.call('EXPIRE',KEYS[1],86400); redis.call('GEOADD',KEYS[2],ARGV[3],ARGV[2],ARGV[1]); redis.call('ZADD',KEYS[3],now,ARGV[1]); return now",Long.class);
  public LocationController(StringRedisTemplate redis){this.redis=redis;}
- @PostMapping("/api/riders/{id}/location") Map<String,Object> ping(@PathVariable String id,@RequestBody Map<String,Object> body,HttpServletRequest request){var a=Actor.from(request);a.require("rider");a.self(id);return save(id,a.evaluation(),body);}
+ @Operation(summary="Report the position of a rider, every 5 seconds; after 60 silent seconds the rider is offline")
+ @ApiResponse(responseCode="200",description="Position stored",content=@Content(schema=@Schema(implementation=ApiSchemas.Received.class)))
+ @PostMapping("/api/riders/{id}/location") Map<String,Object> ping(@PathVariable String id,@RequestBody @Schema(implementation=ApiSchemas.Ping.class) Map<String,Object> body,HttpServletRequest request){var a=Actor.from(request);a.require("rider");a.self(id);return save(id,a.evaluation(),body);}
  @PostMapping("/internal/riders/{id}/location") Map<String,Object> seed(@PathVariable String id,@RequestBody Map<String,Object> body){return save(id,Boolean.TRUE.equals(body.get("evaluation")),body);}
  private Map<String,Object> save(String id,boolean eval,Map<String,Object> body){
   Json.id(id);double lat=Json.number(body,"lat",-85.05112878,85.05112878),lng=Json.number(body,"lng",-180,180);String recorded="",session=Json.optionalText(body,"session_id","",128);String sequence="0";

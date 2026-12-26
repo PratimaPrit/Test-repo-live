@@ -2,6 +2,9 @@ package com.tomato.identity;
 
 import com.tomato.common.*;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,24 +24,35 @@ public class IdentityController {
  private final boolean evalEnabled;
  public IdentityController(JdbcTemplate jdbc,PasswordEncoder passwords,Tokens tokens,InternalClient client,PlatformTransactionManager manager,@Value("${ENABLE_EVAL_HOOKS:false}")boolean evalEnabled){this.db=new Db(jdbc);this.passwords=passwords;this.tokens=tokens;this.client=client;this.tx=new TransactionTemplate(manager);this.evalEnabled=evalEnabled;}
  @Bean ApplicationRunner bootstrap(@Value("${BOOTSTRAP_ADMIN_EMAIL:}")String email,@Value("${BOOTSTRAP_ADMIN_PASSWORD:}")String password){return args->{if(!email.isBlank()&&!password.isBlank()){validatePassword(password);db.update("INSERT INTO actors(id,email,password_hash,role) VALUES (?::uuid,?,?,'admin') ON CONFLICT(email) DO NOTHING",UUID.randomUUID().toString(),email.toLowerCase(Locale.ROOT),passwords.encode(password));}};}
- @PostMapping("/api/auth/register") ResponseEntity<?> register(@RequestBody Map<String,Object> body){
+ @Operation(summary="Register a customer")
+ @ApiResponse(responseCode="201",description="Registered and signed in",content=@Content(schema=@Schema(implementation=ApiSchemas.Credentials.class)))
+ @PostMapping("/api/auth/register") ResponseEntity<?> register(@RequestBody @Schema(implementation=ApiSchemas.Register.class) Map<String,Object> body){
   if(body.containsKey("role")&&!"customer".equals(body.get("role")))throw new ApiException(403,"FORBIDDEN","Only customers may self-register.");
   var actor=create(body,"customer",false);return ResponseEntity.status(201).body(credentials(actor));
  }
- @PostMapping("/api/auth/login") Map<String,Object> login(@RequestBody Map<String,Object> body){
+ @Operation(summary="Sign in")
+ @ApiResponse(responseCode="200",description="Signed in",content=@Content(schema=@Schema(implementation=ApiSchemas.Credentials.class)))
+ @PostMapping("/api/auth/login") Map<String,Object> login(@RequestBody @Schema(implementation=ApiSchemas.Login.class) Map<String,Object> body){
   String email=Json.text(body,"email").toLowerCase(Locale.ROOT), password=Json.text(body,"password");
   var found=db.rows("SELECT * FROM actors WHERE email=? AND active=true AND evaluation=false",email);
   if(found.isEmpty()||!passwords.matches(password,Json.str(found.getFirst().get("password_hash"))))throw new ApiException(401,"INVALID_CREDENTIALS","Email or password is incorrect.");
   return credentials(found.getFirst());
  }
- @PostMapping("/api/auth/refresh") Map<String,Object> refresh(@RequestBody Map<String,Object> body){return tx.execute(s->{
+ @Operation(summary="Exchange a refresh token; each works once")
+ @ApiResponse(responseCode="200",description="New tokens",content=@Content(schema=@Schema(implementation=ApiSchemas.Credentials.class)))
+ @PostMapping("/api/auth/refresh") Map<String,Object> refresh(@RequestBody @Schema(implementation=ApiSchemas.RefreshToken.class) Map<String,Object> body){return tx.execute(s->{
   String hash=hash(Json.text(body,"refresh_token")); var rows=db.rows("SELECT * FROM refresh_sessions WHERE token_hash=? AND NOT revoked AND expires_at>clock_timestamp() FOR UPDATE",hash);
   if(rows.isEmpty())throw new ApiException(401,"INVALID_REFRESH_TOKEN","Refresh token is expired or revoked.");
   db.update("UPDATE refresh_sessions SET revoked=true WHERE token_hash=?",hash);
   return credentials(db.one("SELECT * FROM actors WHERE id=?::uuid AND active=true",rows.getFirst().get("actor_id")));
  });}
- @PostMapping("/api/auth/logout") ResponseEntity<?> logout(@RequestBody Map<String,Object> body){db.update("UPDATE refresh_sessions SET revoked=true WHERE token_hash=?",hash(Json.text(body,"refresh_token")));return ResponseEntity.noContent().build();}
- @PostMapping("/api/admin/actors") ResponseEntity<?> provision(@RequestBody Map<String,Object> body,HttpServletRequest req){
+ @Operation(summary="Revoke a refresh token")
+ @ApiResponse(responseCode="204",description="Revoked",content=@Content)
+ @PostMapping("/api/auth/logout") ResponseEntity<?> logout(@RequestBody @Schema(implementation=ApiSchemas.RefreshToken.class) Map<String,Object> body){db.update("UPDATE refresh_sessions SET revoked=true WHERE token_hash=?",hash(Json.text(body,"refresh_token")));return ResponseEntity.noContent().build();}
+ @Operation(summary="Create a restaurant or rider account")
+ @ApiResponse(responseCode="201",description="Ready to use",content=@Content(schema=@Schema(implementation=ApiSchemas.Provisioned.class)))
+ @ApiResponse(responseCode="202",description="Created; being set up",content=@Content(schema=@Schema(implementation=ApiSchemas.Provisioned.class)))
+ @PostMapping("/api/admin/actors") ResponseEntity<?> provision(@RequestBody @Schema(implementation=ApiSchemas.NewActor.class) Map<String,Object> body,HttpServletRequest req){
   Actor.from(req).require("admin");String role=Json.text(body,"role");
   ApiException.require(Set.of("restaurant","rider").contains(role),400,"INVALID_ROLE","Choose restaurant or rider.");
   validateProvisioning(body,role);
@@ -85,9 +99,11 @@ public class IdentityController {
   }
  }
  @GetMapping("/internal/actors/{id}") Map<String,Object> actor(@PathVariable String id){Json.id(id);var a=db.one("SELECT id,email,phone,role,evaluation,active FROM actors WHERE id=?::uuid",id);return a;}
- @PostMapping("/api/eval/actors") Map<String,Object> eval(@RequestBody Map<String,Object> body){
+ @Operation(summary="Create test actors with tokens; riders start online near the given point")
+ @ApiResponse(responseCode="200",description="The actors",content=@Content(schema=@Schema(implementation=ApiSchemas.EvalActors.class)))
+ @PostMapping("/api/eval/actors") Map<String,Object> eval(@RequestBody @Schema(implementation=ApiSchemas.EvalRequest.class) Map<String,Object> body){
   ApiException.require(evalEnabled,404,"NOT_FOUND","Endpoint not found.");
-  var near=Json.object(body.get("near"));double lat=Json.number(near,"lat",-84.9,84.9),lng=Json.number(near,"lng",-179,179);
+  var near=Json.object(body,"near");double lat=Json.number(near,"lat",-84.9,84.9),lng=Json.number(near,"lng",-179,179);
   int capacity=Json.integer(body,"rider_capacity",2,1,10);var result=new LinkedHashMap<String,Object>();
   for(String role:List.of("rider","restaurant","customer")){
    String plural=role+"s";int count=Json.integer(body,plural,0,0,1000);var list=new ArrayList<Map<String,Object>>();

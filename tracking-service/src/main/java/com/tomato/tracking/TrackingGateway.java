@@ -2,6 +2,9 @@ package com.tomato.tracking;
 
 import com.tomato.common.*;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.*;
@@ -48,5 +51,7 @@ public class TrackingGateway extends TextWebSocketHandler {
 class TicketController {
  private final TrackingGateway gateway;
  TicketController(TrackingGateway gateway){this.gateway=gateway;}
- @PostMapping("/api/tracking/tickets") ResponseEntity<?> ticket(@RequestBody Map<String,Object> body,HttpServletRequest req){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gateway.ticket(Json.text(body,"order_id"),Actor.from(req)));}
+ @Operation(summary="Get a ticket for live tracking",description="Open /ws/tracking?ticket=<ticket> as a WebSocket within 60 seconds and send {\"type\":\"subscribe\",\"order_id\":\"<id>\"}. The server sends snapshot, status, rider_location and eta events, and a heartbeat every 15 seconds; answer it with {\"type\":\"pong\"}.")
+ @ApiResponse(responseCode="200",description="The ticket",content=@Content(schema=@Schema(implementation=ApiSchemas.Ticket.class)))
+ @PostMapping("/api/tracking/tickets") ResponseEntity<?> ticket(@RequestBody @Schema(implementation=ApiSchemas.TicketRequest.class) Map<String,Object> body,HttpServletRequest req){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gateway.ticket(Json.id(body,"order_id"),Actor.from(req)));}
 }

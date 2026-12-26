@@ -11,6 +11,11 @@ class ValidationTest {
   assertThrows(ApiException.class,()->Json.read("null"));
   assertThrows(ApiException.class,()->Json.integer(Map.of("quantity",1.5),"quantity",1,1,20));
  }
+ @Test void errorsNameTheFieldAtFault(){
+  assertEquals("restaurant_id",assertThrows(ApiException.class,()->Json.id(Map.of("restaurant_id","nope"),"restaurant_id")).field);
+  assertEquals("delivery_location",assertThrows(ApiException.class,()->Json.object(Map.of(),"delivery_location")).field);
+  assertEquals("total",assertThrows(ApiException.class,()->Money.paise(Map.of("total",-5),"total")).field);
+ }
  @Test void forwardedAddressIsAcceptedOnlyFromConfiguredProxy(){
   var request=new MockHttpServletRequest();request.setRemoteAddr("192.0.2.10");request.addHeader("X-Real-IP","198.51.100.42");
   assertEquals("192.0.2.10",ClientAddress.resolve(request,"127.0.0.1"));

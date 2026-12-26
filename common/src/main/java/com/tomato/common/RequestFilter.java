@@ -23,9 +23,8 @@ public class RequestFilter extends OncePerRequestFilter {
         String requestId=UUID.randomUUID().toString();req.setAttribute("request_id",requestId);res.setHeader("X-Request-ID",requestId);MDC.put("request_id",requestId);
         try {
             String p=req.getRequestURI(); boolean internal=p.startsWith("/internal/");
-            boolean publicRoute=p.startsWith("/actuator/health")||p.startsWith("/health/")||p.startsWith("/v3/api-docs")||p.startsWith("/swagger-ui")||p.equals("/docs")||p.startsWith("/ws/")||p.startsWith("/checkout")||p.equals("/error")||p.equals("/api/eval/actors")||p.startsWith("/api/auth/")||p.equals("/api/payments/webhook")||p.equals("/api/payments/cashfree/webhook");
             Actor actor=null;
-            if(!publicRoute || req.getHeader("Authorization")!=null) {
+            if(!isPublic(p) || req.getHeader("Authorization")!=null) {
                 String auth=req.getHeader("Authorization");
                 if(auth==null||!auth.startsWith("Bearer ")) throw new ApiException(401,"UNAUTHORIZED","Bearer token required.");
                 try { var jwt=tokens.verify(auth.substring(7),internal,internal?service:"tomato-api");
@@ -41,9 +40,11 @@ public class RequestFilter extends OncePerRequestFilter {
                 if(count!=null&&count>cap) {res.setHeader("Retry-After","60");throw new ApiException(429,"RATE_LIMITED","Request rate exceeded.");}
             }
             chain.doFilter(req,res);
-        } catch(ApiException e) { respond(res,e.status,e.code,e.getMessage(),requestId); }
-        catch(org.springframework.data.redis.RedisConnectionFailureException e) { respond(res,503,"SERVICE_UNAVAILABLE","Temporary infrastructure outage.",requestId); }
+        } catch(ApiException e) { respond(res,e.status,Errors.body(e.code,e.getMessage(),e.field,requestId)); }
+        catch(org.springframework.data.redis.RedisConnectionFailureException e) { respond(res,503,Errors.body("SERVICE_UNAVAILABLE","Temporary infrastructure outage.",requestId)); }
         finally {MDC.remove("request_id");}
     }
-    private void respond(HttpServletResponse res,int status,String code,String message,String rid) throws IOException {if(res.isCommitted())return;res.setStatus(status);res.setContentType("application/json");res.getWriter().write(Json.write(Errors.body(code,message,rid)));}
+    /** Paths that need no token. */
+    static boolean isPublic(String p) { return p.startsWith("/actuator/health")||p.startsWith("/health/")||p.startsWith("/v3/api-docs")||p.startsWith("/swagger-ui")||p.equals("/docs")||p.startsWith("/ws/")||p.startsWith("/checkout")||p.equals("/error")||p.equals("/api/eval/actors")||p.startsWith("/api/auth/")||p.equals("/api/payments/webhook")||p.equals("/api/payments/cashfree/webhook"); }
+    private void respond(HttpServletResponse res,int status,Map<String,Object> body) throws IOException {if(res.isCommitted())return;res.setStatus(status);res.setContentType("application/json");res.getWriter().write(Json.write(body));}
 }

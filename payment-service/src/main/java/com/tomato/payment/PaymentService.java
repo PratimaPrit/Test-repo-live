@@ -26,13 +26,20 @@ public class PaymentService {
  }
  public void success(String event,String id,String paymentId,long amount,boolean eval,boolean replayRejected){
   var order=client.get("fulfillment","/internal/orders/"+Json.id(id));ApiException.require(eval==Boolean.TRUE.equals(order.get("evaluation")),409,"ENVIRONMENT_MISMATCH","Webhook cannot target an order in another environment.");ApiException.require(amount==Money.paise(order.get("total")),422,"AMOUNT_MISMATCH","Payment amount does not match the order.");
-  tx.executeWithoutResult(s->{lock(id);if(db.update("INSERT INTO inbox(id) VALUES (?) ON CONFLICT DO NOTHING",event)==0){if(replayRejected)throw new ApiException(409,"WEBHOOK_REPLAY","This webhook event was already processed.");return;}
+  var payment=Json.map("order_id",id,"amount",Money.rupees(amount),"evaluation",eval);
+  String queued=tx.execute(s->{lock(id);if(db.update("INSERT INTO inbox(id) VALUES (?) ON CONFLICT DO NOTHING",event)==0){if(replayRejected)throw new ApiException(409,"WEBHOOK_REPLAY","This webhook event was already processed.");return null;}
    int inserted=db.update("INSERT INTO payments(order_id,provider_payment_id,amount_paise,evaluation) VALUES (?::uuid,?,?,?) ON CONFLICT(order_id) DO NOTHING",id,paymentId,amount,eval);
-   if(inserted==1)db.outbox("payment.succeeded",id,Json.map("order_id",id,"amount",Money.rupees(amount),"evaluation",eval));
+   String outbox=inserted==1?db.outbox("payment.succeeded",id,payment):null;
    db.update("UPDATE attempts SET state='SUCCEEDED',checked_at=now() WHERE order_id=?::uuid",id);
    if("CANCELLED".equals(order.get("status")))db.update("INSERT INTO cancellations(order_id,evaluation) VALUES (?::uuid,?) ON CONFLICT DO NOTHING",id,eval);
-   ensureRefund(id);
+   ensureRefund(id);return outbox;
   });
+  if(queued!=null)applyToOrder(queued,payment);
+ }
+ /** Marks the order paid before the provider is answered, so the restaurant can accept at once. The outbox still delivers the same event, which fulfillment applies once per ID, and covers a failure here. */
+ private void applyToOrder(String event,Map<String,Object> payment){
+  try{client.post("fulfillment","/internal/payments",Json.map("id",event,"type","payment.succeeded","data",payment));}
+  catch(ApiException e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Payment event {} left to the outbox: {}",event,e.code);}
  }
  public void cancelled(Map<String,Object> event){var data=Json.object(event.get("data"));String id=Json.text(data,"order_id");tx.executeWithoutResult(s->{lock(id);if(db.update("INSERT INTO inbox(id) VALUES (?) ON CONFLICT DO NOTHING","event:"+event.get("id"))==0)return;db.update("INSERT INTO cancellations(order_id,evaluation) VALUES (?::uuid,?) ON CONFLICT DO NOTHING",id,Boolean.TRUE.equals(data.get("evaluation")));ensureRefund(id);});}
  private void ensureRefund(String id){db.update("INSERT INTO refunds(order_id,refund_id,amount_paise,evaluation) SELECT p.order_id,?::uuid,p.amount_paise,p.evaluation FROM payments p JOIN cancellations c ON c.order_id=p.order_id AND c.evaluation=p.evaluation WHERE p.order_id=?::uuid ON CONFLICT DO NOTHING",UUID.randomUUID().toString(),id);}

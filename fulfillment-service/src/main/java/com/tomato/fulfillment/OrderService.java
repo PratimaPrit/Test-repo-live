@@ -23,16 +23,16 @@ public class OrderService {
    db.jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,actor.id()+":"+key);
    var previous=db.rows("SELECT * FROM idempotency WHERE customer_id=?::uuid AND key=?",actor.id(),key);
    if(!previous.isEmpty()){var p=previous.getFirst();ApiException.require(hash.equals(p.get("fingerprint")),409,"IDEMPOTENCY_CONFLICT","Key was used with different content.");return new Created(Json.object(p.get("response")),true);}
-   String restaurant=Json.text(body,"restaurant_id");Json.id(restaurant);var r=db.one("SELECT * FROM restaurants WHERE id=?::uuid",restaurant);
+   String restaurant=Json.id(body,"restaurant_id");var r=db.one("SELECT * FROM restaurants WHERE id=?::uuid",restaurant);
    ApiException.require(actor.evaluation()==Boolean.TRUE.equals(r.get("evaluation")),403,"SCOPE_MISMATCH","Restaurant belongs to another environment.");
-   var location=Json.object(body.get("delivery_location"));double lat=Json.number(location,"lat",-90,90),lng=Json.number(location,"lng",-180,180);
+   var location=Json.object(body,"delivery_location");double lat=Json.number(location,"lat",-90,90),lng=Json.number(location,"lng",-180,180);
    String address=actor.evaluation()?Json.str(body.get("delivery_address")):Json.text(body,"delivery_address");
    String notes=Json.str(body.get("notes"));ApiException.require(notes==null||notes.length()<=500,400,"INVALID_INPUT","Notes exceed 500 characters.");
    var items=new ArrayList<Map<String,Object>>();long total=0;
    if(body.get("items") instanceof List<?> list){ApiException.require(!list.isEmpty()&&list.size()<=50,400,"INVALID_CART","Cart must have 1 to 50 items.");
-    for(Object raw:list){var item=Json.object(raw);String itemId=Json.text(item,"menu_item_id");Json.id(itemId);int qty=Json.integer(item,"quantity",1,1,20);var menu=db.one("SELECT * FROM menu_items WHERE id=?::uuid AND restaurant_id=?::uuid AND available",itemId,restaurant);long price=((Number)menu.get("price_paise")).longValue();total=Math.addExact(total,price*qty);items.add(Json.map("menu_item_id",itemId,"name",menu.get("name"),"quantity",qty,"unit_price",Money.rupees(price)));}
-    if(body.containsKey("total"))ApiException.require(actor.evaluation()&&Money.paise(body.get("total"))==total,400,"TOTAL_MISMATCH","Total must match catalog prices.");
-   }else{ApiException.require(actor.evaluation(),400,"INVALID_CART","Live orders require catalog items.");total=Money.paise(body.get("total"));}
+    for(Object raw:list){if(!(raw instanceof Map<?,?>))throw ApiException.invalid("items","INVALID_CART","Every entry in items must be an object.");var item=Json.object(raw);String itemId=Json.id(item,"menu_item_id");int qty=Json.integer(item,"quantity",1,1,20);var menu=db.one("SELECT * FROM menu_items WHERE id=?::uuid AND restaurant_id=?::uuid AND available",itemId,restaurant);long price=((Number)menu.get("price_paise")).longValue();total=Math.addExact(total,price*qty);items.add(Json.map("menu_item_id",itemId,"name",menu.get("name"),"quantity",qty,"unit_price",Money.rupees(price)));}
+    if(body.containsKey("total"))ApiException.require(actor.evaluation()&&Money.paise(body,"total")==total,400,"TOTAL_MISMATCH","Total must match catalog prices.");
+   }else{ApiException.require(actor.evaluation(),400,"INVALID_CART","Live orders require catalog items.");total=Money.paise(body,"total");}
    ApiException.require(total>0&&total<=10_000_000,400,"INVALID_AMOUNT","Cart total is outside the allowed range.");
    String id=UUID.randomUUID().toString();db.update("INSERT INTO orders(id,customer_id,restaurant_id,total_paise,delivery_lat,delivery_lng,delivery_address,notes,pickup_lat,pickup_lng,cart,evaluation) VALUES (?::uuid,?::uuid,?::uuid,?,?,?,?,?,?,?,?::jsonb,?)",id,actor.id(),restaurant,total,lat,lng,address,notes,r.get("lat"),r.get("lng"),Json.write(Json.map("items",items)),actor.evaluation());
    event(id,actor.id(),"CREATED");var response=view(raw(id));

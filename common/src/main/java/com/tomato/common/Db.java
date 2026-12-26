@@ -13,5 +13,6 @@ public class Db {
     },args);}
     public Map<String,Object> one(String sql,Object...args){var rows=rows(sql,args);if(rows.isEmpty())throw new ApiException(404,"NOT_FOUND","Resource not found.");return rows.getFirst();}
     public int update(String sql,Object...args){return jdbc.update(sql,args);}
-    public void outbox(String type,String aggregate,Object payload){update("INSERT INTO outbox(id,event_type,aggregate_id,payload) VALUES (?::uuid,?,?,?::jsonb)",UUID.randomUUID().toString(),type,aggregate,Json.write(payload));}
+    /** Queues an event and returns its ID. */
+    public String outbox(String type,String aggregate,Object payload){String id=UUID.randomUUID().toString();update("INSERT INTO outbox(id,event_type,aggregate_id,payload) VALUES (?::uuid,?,?,?::jsonb)",id,type,aggregate,Json.write(payload));return id;}
 }
