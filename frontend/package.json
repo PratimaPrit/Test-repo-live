@@ -1,0 +1,17 @@
+{
+    "name": "tomato-test-ui",
+    "private": true,
+    "version": "1.0.0",
+    "type": "module",
+    "scripts": {
+        "dev": "vite --host 127.0.0.1 --configLoader native",
+        "build": "vite build --configLoader native",
+        "preview": "vite preview --configLoader native"
+    },
+    "dependencies": {
+        "leaflet": "^1.9.4",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "vite": "^6.0.0"
+    }
+}
