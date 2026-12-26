@@ -30,7 +30,7 @@ flowchart TD
     P --> CF[Optional Cashfree]
 ```
 
-Local Windows development substitutes `scripts/local-gateway.js` for Nginx. Internal HTTP calls use a separate internal JWT secret. User JWTs carry role, actor ID, and evaluation scope. Service databases have separate owners; the fulfillment API and worker intentionally share one transactional boundary.
+Internal HTTP calls use a separate internal JWT secret. User JWTs carry role, actor ID, and evaluation scope. Service databases have separate owners; the fulfillment API and worker intentionally share one transactional boundary.
 
 ## Data model
 
@@ -61,10 +61,10 @@ Cross-service actor IDs are logical references, not cross-database foreign keys.
 ## State, payment, and dispatch
 
 1. Creation stores `PLACED` and an idempotency record atomically. A reused key with a different request returns a conflict.
-2. A verified, deduplicated payment event updates the payment projection. The restaurant cannot accept an unpaid order.
+2. A verified, deduplicated payment event updates the payment projection before the webhook answers; the outbox carries the same event as a fallback, and fulfillment applies each event ID once. The restaurant cannot accept an unpaid order.
 3. Legal progression is `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`. Customer cancellation is permitted only in `PLACED` or `ACCEPTED`; eligible paid cancellations initiate a refund.
 4. `READY` commits a dispatch outbox event. A separate worker searches fresh nearby riders and reserves capacity for a 30-second offer.
-5. Restaurant advisory locks, order/rider row locks, conditional updates, and unique indexes coordinate concurrent dispatch and acceptance. `one_pending_offer` and `one_active_assignment` prevent duplicates. Rider counters cannot exceed capacity or the two-order route limit.
+5. Restaurant advisory locks, order/rider row locks, conditional updates, and unique indexes coordinate concurrent dispatch and acceptance. `one_pending_offer` and `one_active_assignment` prevent duplicates. Rider counters cannot exceed capacity.
 6. Expiry/rejection releases reservations and queues another attempt. Acceptance checks the deadline in SQL. Delivery releases assigned capacity.
 
 Transactional outboxes publish with broker confirms. Consumers and database constraints tolerate duplicate delivery. This is at-least-once messaging with idempotent business effects, not a claim of exactly-once transport.
@@ -85,7 +85,7 @@ Customer-care tickets are separate from financial mutations. The UI cancellation
 
 - Keeping assignment state in one database makes capacity invariants enforceable, at the cost of contention for busy restaurants.
 - Redis holds current positions efficiently, but does not provide a historical GPS archive. Reconnecting tracking clients recover from snapshots.
-- Batching is deliberately limited to two compatible orders at the same restaurant before pickup. Surge-aware matching adjusts assignment ranking, not prices.
+- Batching is deliberately limited to compatible orders at the same restaurant before pickup, up to the rider's capacity. Surge-aware matching adjusts assignment ranking, not prices.
 - A single PostgreSQL/Redis/RabbitMQ deployment is suitable for evaluation, not proof of production high availability.
 - Deterministic factual sentences constrain AI expressiveness in exchange for reliable grounding. Provider credentials and quotas remain external dependencies.
 - Cashfree is optional for the hackathon's signed mock-payment flow. Real payment verification requires a configured merchant account and public HTTPS callbacks.

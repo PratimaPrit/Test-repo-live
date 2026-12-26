@@ -19,7 +19,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the diagram, data model, and trade-of
 | M7 AI | Gemini/Claude tools, authorized real order facts, delay classifications, factual fallback; Gemini verified locally |
 | G1 | PostgreSQL dispatch race integration tests |
 | G2 | Configurable simulator; default 200 orders / 100 moving riders; evaluation profile 300 orders / 120 seconds |
-| Bonus | Restricted two-order batching, surge-aware ranking, and rate limits; not surge pricing |
+| Bonus | Same-restaurant batching up to the rider's capacity, surge-aware ranking, and rate limits; not surge pricing |
 
 This table describes implemented features, not a guaranteed score or public deployment certification.
 
@@ -85,24 +85,20 @@ For a fresh evaluation deployment with Gemini configured, set `$env:REQUIRE_AI_P
 
 ## React testing interface
 
-For this Windows machine with PostgreSQL 17, Memurai, RabbitMQ, Java 21, and the existing `.tools/testpg` cluster installed, run `powershell -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1`. It reads private configuration from `.env`, uses PostgreSQL port 55439 with `tomato_local_*` databases, Redis database 15, and RabbitMQ vhost `tomato_local`. It starts six services, a dispatch worker, and the local gateway in the background, then checks their health. Logs are in `.cache/local-*.log`. Existing service JARs must be built first. This script preserves local data and enables mock evaluation payments.
-
-On Windows, run `powershell -ExecutionPolicy Bypass -File .\scripts\start-ui.ps1` from the project root to install dependencies, build, and start the UI in the background at http://127.0.0.1:5173. Logs are in `.cache/frontend.log` and `.cache/frontend-error.log`. This uses Vite preview to avoid development dependency-scanning permission errors. Run the command again after stopping the UI to rebuild source changes. Backend services must also be running for API actions.
-
-With the backend gateway on port 8080, open a second PowerShell terminal. Compose already includes the gateway; use `node scripts/local-gateway.js` only for native services:
+With the Compose stack running, build and serve the interface:
 
 ```powershell
 cd frontend
-npm install --cache ../.cache/npm
+npm install
 npm run build
 npm run preview -- --host 127.0.0.1 --port 5173
 ```
 
 Open http://localhost:5173. Create evaluation actors, create an order, send a test payment, wait for SUCCEEDED, accept as the restaurant, mark READY, accept the rider offer, then pick up and deliver. The page also tests idempotent creation, cancellation, rider pings, WebSocket tracking, and support. Payments on this interface use the required evaluation webhook only and never charge money. Enable `ENABLE_EVAL_HOOKS` on identity and `EVAL_ENABLED` on payment with the evaluation secret. Actor tokens live only in page memory; reloading resets the interface. Existing evaluation orders remain in PostgreSQL. Real Cashfree checkout is separate from this testing interface.
 
-`npm run build` in `frontend` produces the frontend bundle. Vite's development proxy forwards API and WebSocket requests to the local gateway.
+`npm run build` in `frontend` produces the frontend bundle. Vite's development proxy forwards API and WebSocket requests to the gateway on port 8080.
 
-The frontend scripts use Vite's native config loader; use Node 22.18 or newer (Node 26 is installed on this laptop).
+The frontend scripts use Vite's native config loader; use Node 22.18 or newer.
 
 ## Build and checks
 
@@ -149,7 +145,7 @@ The dispatch worker is a second fulfillment process with `WORKER_MODE=true`; it 
 
 Every service exposes generated OpenAPI JSON at `/v3/api-docs` and Swagger UI at `/docs`. Through the gateway, `/docs` has a selector for all six specs and `/openapi/{identity,fulfillment,payment,location,tracking,support}.json` serves each document.
 
-Register a customer using `POST /api/auth/register` with `email`, `password` (12–72 characters), and optional `phone`. Sign in at `POST /api/auth/login`, and use the returned bearer `access_token`; refresh tokens rotate at `POST /api/auth/refresh`. Admin credentials are provisioned only at bootstrap. Admins create restaurant/rider accounts through `POST /api/admin/actors` with role and credentials; restaurant provisioning also requires `lat` and `lng`. Actor roles and ownership are checked by each API. Error bodies use `{"error":{"code":"...","message":"...","details":{},"request_id":"..."}}`.
+Register a customer using `POST /api/auth/register` with `email`, `password` (12–72 characters), and optional `phone`. Sign in at `POST /api/auth/login`, and use the returned bearer `access_token`; refresh tokens rotate at `POST /api/auth/refresh`. Admin credentials are provisioned only at bootstrap. Admins create restaurant/rider accounts through `POST /api/admin/actors` with role and credentials; restaurant provisioning also requires `lat` and `lng`. Actor roles and ownership are checked by each API. Error bodies use `{"error":{"code":"...","message":"...","details":{},"request_id":"..."}}`; `details.field` names the request field or header at fault, when there is one.
 
 Create an order as a customer with `Idempotency-Key` and a catalog cart:
 
@@ -186,7 +182,7 @@ signature = hmac.new(b"whsec_aiopen_r2_test", t.encode()+b"."+raw_body, hashlib.
 header = f"t={t},v1={signature}"
 ```
 
-Send it in `X-Signature`. Timestamp tolerance is 300 seconds; event IDs are transactionally unique and a repeated evaluation event returns `409 WEBHOOK_REPLAY` without a second payment effect.
+Send it in `X-Signature`. Timestamp tolerance is 300 seconds; event IDs are transactionally unique and a repeated evaluation event returns `409 WEBHOOK_REPLAY` without a second payment effect. The order is marked paid before the webhook answers 200, so the restaurant can accept it immediately; if fulfillment is down at that moment, the outbox delivers the payment later.
 
 ## WebSocket tracking
 
@@ -197,7 +193,7 @@ Send it in `X-Signature`. Timestamp tolerance is 300 seconds; event IDs are tran
 
 Ticket consumption and order authorization happen during the handshake. The ticket is bound to one actor/order, accepted once, and is never put in application logs. A rider ping updates Redis and publishes transient location fan-out; it does not write a location row to PostgreSQL. Offline means the last server receipt is at least 60 seconds old. Dispatch searches GEO within 2, 5, then 8 km and retries every five seconds when there is no rider.
 
-ETA is a distance-based estimate at 20 km/h with a 1.3 road factor, plus 120 seconds per pickup/drop handover. It is not turn-by-turn navigation or a traffic forecast. Two READY orders can share a rider only when they use the same restaurant and both sequence estimates stay within the five-minute added-delay budget. PICKED_UP closes the route to another order.
+ETA is a distance-based estimate at 20 km/h with a 1.3 road factor, plus 120 seconds per pickup/drop handover. It is not turn-by-turn navigation or a traffic forecast. READY orders can share a rider, up to that rider's capacity, only when they use the same restaurant and every customer stays within the five-minute added-delay budget. PICKED_UP closes the route to another order.
 
 ## Support
 
@@ -205,7 +201,7 @@ ETA is a distance-based estimate at 20 km/h with a 1.3 road factor, plus 120 sec
 
 ## Dispatch safety
 
-Order status changes serialize through a PostgreSQL advisory lock for the restaurant and a row lock on the order. `one_pending_offer` permits one live offer per order and `one_active_assignment` permits one active rider assignment. Capacity updates happen while holding the rider row and have database checks for capacity and the version 1 two-order route limit. The conditional offer-accept update includes the deadline. Parallel API/worker processes therefore see the same persisted lock and constraints; Redis distance results only nominate candidates and never decide assignment. Expiry/rejection releases the reservation before retrying. Candidate network calls happen outside the order transaction. A stale location is filtered at query and accept time.
+Order status changes serialize through a PostgreSQL advisory lock for the restaurant and a row lock on the order. `one_pending_offer` permits one live offer per order and `one_active_assignment` permits one active rider assignment. Capacity updates happen while holding the rider row and have a database check for the rider's capacity. The conditional offer-accept update includes the deadline. Parallel API/worker processes therefore see the same persisted lock and constraints; Redis distance results only nominate candidates and never decide assignment. Expiry/rejection releases the reservation before retrying. Candidate network calls happen outside the order transaction. A stale location is filtered at query and accept time.
 
 ### Surge-aware matching
 
@@ -219,15 +215,13 @@ Create and activate a Cashfree merchant account, obtain matching sandbox/live AP
 
 Admin actor creation validates coordinates/capacity before inserting an identity. The identity stays inactive until fulfillment provisioning succeeds. HTTP 201 returns `provisioning_status: READY`; HTTP 202 returns `PENDING` during a downstream outage. A durable job retries every five seconds using the same actor ID. Retrying the same pending email/password/role and operational details is safe. Apply Flyway migration `V2__actor_provisioning.sql` through normal startup; do not edit an existing migration.
 
-Location pings default to 600 per minute per rider, configurable with `LOCATION_PINGS_PER_MINUTE`. Anonymous limits use `X-Real-IP` only when the direct peer matches `TRUSTED_PROXY_ADDRESSES`. Compose trusts the `gateway` hostname; local defaults trust loopback. Both gateways overwrite the forwarded address. Configure the explicit trusted proxy addresses when deploying behind a different proxy; do not trust arbitrary client-supplied forwarding headers.
+Location pings default to 600 per minute per rider, configurable with `LOCATION_PINGS_PER_MINUTE`. Anonymous limits use `X-Real-IP` only when the direct peer matches `TRUSTED_PROXY_ADDRESSES`. Compose trusts the `gateway` hostname; local defaults trust loopback. The gateway overwrites the forwarded address. Configure the explicit trusted proxy addresses when deploying behind a different proxy; do not trust arbitrary client-supplied forwarding headers.
 
 `GET /api/admin/delays` includes classified reasons. Delay responses distinguish `target_passed` from whether a nonterminal order is late. `GET /api/riders/{id}/workload` exposes that rider's counters and current records; `GET /api/orders/{id}/assignment-audit` is restricted to the owning customer/admin. These read-only endpoints support invariant checks.
 
 Each tracking instance uses its own transient order-event queue, so all instances receive status updates. Reconnecting clients obtain a fresh authoritative snapshot.
 
 ## Publishing this repository
-
-Run `python scripts/check-publication.py` before staging. `scripts/publish.ps1` targets only `https://github.com/PratimaPrit/Test-repo-live.git`, checks that the remote is empty, scans candidate files, staged contents, and reachable commit history, then pushes without force. It must run in a terminal with Git metadata write access and GitHub authentication. The scan checks known private `.env` values and common credential formats; it is a safeguard, not a mathematical guarantee of absence.
 
 `.env`, local database files, caches, dependency folders, build outputs, private key files, and `Project_Description.docx` are excluded. `.env.example` contains placeholders only. The evaluator's fixed mock webhook fixture is intentionally public and must never be reused as a production secret.
 

@@ -41,14 +41,14 @@ All numeric settings introduced as defaults are configurable. The required evalu
 | Restaurant acceptance | Explicit restaurant action after verified payment success | Confirmed |
 | Dispatch search | Expand the search radius when no eligible rider is available | Confirmed; configurable defaults are in Sections 8 and 19 |
 | Capacity | Configurable per rider; default 2; evaluator-supplied capacity must be honored | Confirmed batching baseline |
-| Batching | At most two orders on a route, same restaurant, both ready, before pickup | Confirmed batching baseline |
+| Batching | Up to the rider's configured capacity on a route, same restaurant, all ready, before pickup | Confirmed batching baseline |
 | Batch delay threshold | Initially at most five additional estimated minutes per customer; configurable and validated in simulation | Confirmed starting policy |
 | Cancellation | Immediate on a valid customer request in `PLACED` or `ACCEPTED`, with no customer-care approval; blocked from `READY` onward, when assistance must go through customer care | Confirmed business rule |
 | Cancellation refund | Automatically initiate a full refund of the amount paid for an eligible cancellation before `READY` | Confirmed; refund completion is tracked separately |
 | Packing representation | `READY` means packed and ready for pickup; customer cancellation is blocked from this state onward | Confirmed |
 | Deployment | Containerized microservices; Docker Compose locally and on an HTTPS-enabled evaluation host | Implementation default; cloud account and host supplied separately |
 | Engineering scope | Dispatch race tests and a configurable simulator included | Implementation default, covering G1 and G2 |
-| Bonus scope | Restricted two-order batching, rate limiting, and demand-aware dispatch ranking | Confirmed; surge affects dispatch priority only, not customer pricing |
+| Bonus scope | Restricted same-restaurant batching, rate limiting, and demand-aware dispatch ranking | Confirmed; surge affects dispatch priority only, not customer pricing |
 
 RabbitMQ was selected for durable work delivery, acknowledgements, and replicated queues. Reliability depends on configuration and deployment: a single development broker does not demonstrate high availability. Queue delivery is at least once; application correctness must tolerate duplicates. See [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues) and [reliability guidance](https://www.rabbitmq.com/docs/reliability).
 
@@ -395,25 +395,25 @@ The implementation must enforce these properties through PostgreSQL transactions
 
 Use a consistent lock order and retry transient transaction conflicts. Neither an in-memory lock nor a Redis lock alone is sufficient to establish these invariants across service instances.
 
-## 9. Restricted two-order batching
+## 9. Restricted batching
 
 ### 9.1 Policy
 
 - Default rider capacity is 2, configurable per rider. The evaluator's supplied capacity overrides the default.
-- A route contains at most two orders even if the rider's configured capacity is larger.
+- A route contains at most as many orders as the rider's configured capacity.
 - Each order initially consumes one slot. Weight/volume-aware capacity is outside the initial scope.
-- Both orders must be from the same restaurant and already `READY`.
-- Add the second order only before the first order is picked up.
+- All orders on a route must be from the same restaurant and already `READY`.
+- Add an order only before the first order is picked up.
 - Candidate delivery locations must form a compatible route; geographic proximity alone is insufficient.
-- Evaluate both delivery sequences and include expected handover time at each stop.
-- The estimated additional delay must be no more than five minutes for either customer.
+- Evaluate every position of the new order in the delivery sequence and include expected handover time at each stop.
+- The estimated additional delay must be no more than five minutes for any customer.
 - If a valid baseline or route estimate is unavailable, decline batching and continue ordinary dispatch.
-- Do not intentionally hold the first order to wait for a second order to become ready.
-- A second offer reserves another slot and follows the same acceptance/expiry rules. Revalidate route feasibility before acceptance.
+- Do not intentionally hold an order to wait for another one to become ready.
+- Every further offer reserves another slot and follows the same acceptance/expiry rules. Revalidate route feasibility before acceptance.
 
 For each order, compute additional delay as the estimated batched arrival time minus the estimated arrival time for a direct delivery, using the same decision time and travel assumptions. A newly formed batch must also respect the existing order's current ETA commitment. Use the same distance/speed model defined in Section 12.2 for both routes; the initial implementation has no live traffic data.
 
-One rider has at most one active route. Its effective slot limit is `min(configured capacity, 2)` in this version, so a rider with capacity 1 never batches and a rider with capacity 3 still receives at most two concurrent orders. Do not create multiple routes to bypass the two-order limit. If the first order is picked up while a second offer is pending, atomically expire/revoke the unaccepted second offer and requeue it; do not hold the first pickup for batching. If both offers were accepted before pickup, both belong to the established batch. Any later invalidation recomputes the remaining route and ETAs.
+One rider has at most one active route. Its slot limit is the configured capacity, so a rider with capacity 1 never batches and a rider with capacity 3 can carry three compatible orders. Do not create multiple routes to bypass the limit. If the first order is picked up while another offer is pending, atomically expire/revoke the unaccepted offer and requeue it; do not hold the first pickup for batching. All offers accepted before pickup belong to the established batch. Any later invalidation recomputes the remaining route and ETAs.
 
 ### 9.2 Examples
 
@@ -910,7 +910,7 @@ Missing payment/AI credentials put their feature readiness into a clearly report
 2. **Orders:** Catalog, exact money representation, idempotency, legal state machine, ownership rules, and cancellation cutoff.
 3. **Payments:** Cashfree sessions/webhooks, isolated evaluator adapter, payment projection, cancellation-to-refund outbox flow, and reconciliation.
 4. **Dispatch:** Redis GEO/freshness, RabbitMQ/outbox worker, reservations, expiry/rejection/reassignment, and multi-instance race tests.
-5. **Tracking and batching:** WebSocket tickets/snapshots, moving locations, ETA model, and two-order compatibility checks.
+5. **Tracking and batching:** WebSocket tickets/snapshots, moving locations, ETA model, and batch compatibility checks.
 6. **Support:** Claude tool calls, deterministic evidence fields, fallback, delay classification, and customer-care tickets.
 7. **Delivery:** Rate limiting, simulator/load and failure tests, CI, container deployment, public repository, README walkthrough, and evidence report.
 
