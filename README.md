@@ -1,86 +1,209 @@
 # Tomato Live
 
-It's eight o'clock on a Friday evening. 300 orders are ready, 100 riders are out on the road, and every order has to reach exactly one of them within seconds. This is the backend for that evening.
+Food delivery backend that gives every ready order to exactly one nearby rider and shows it live on a map.
 
-It takes the order and the payment, finds the nearest free rider, and lets the customer watch the delivery come closer. We ran those numbers through it: every order was delivered, and none was ever given to two riders.
+[![CI](https://github.com/PratimaPrit/Test-repo-live/actions/workflows/ci.yml/badge.svg)](https://github.com/PratimaPrit/Test-repo-live/actions/workflows/ci.yml)
+![Java 21](https://img.shields.io/badge/Java-21-b07219)
+![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.0-6db33f)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169e1)
 
-It's one Java 21 / Spring Boot program with PostgreSQL, Redis and RabbitMQ next to it. How it works, and why we built it this way, is in [ARCHITECTURE.md](ARCHITECTURE.md).
+[Quick start](#quick-start) · [API](#api) · [Live tracking](#live-tracking) · [Configuration](#configuration) · [Testing](#testing) · [Deployment](#deployment) · [Architecture](ARCHITECTURE.md)
 
-## Run it
+![A customer follows the rider on a map, with the time left until delivery](docs/images/tracking.png)
 
-The easy way is Docker with Compose v2, because it brings everything along. If you'd rather not use it, [that works too](#without-docker).
+Tomato takes an order from payment to the customer's door. The hard part is Friday evening, when hundreds of orders become ready at once and all want the same few riders. Tomato never gives an order to two riders and never gives a rider more than they can carry, and PostgreSQL enforces both rules.
+
+In our load test on a laptop, 300 orders became ready within 15 seconds. A typical one had its offer 2 to 6 seconds later, 100 riders delivered them all in under 95 seconds, and no order ever had two riders. You can [run it yourself](#testing).
+
+## Features
+
+- **Dispatch.** Offers each ready order to the nearest free rider, who has 30 seconds to accept before the next one is asked.
+- **Safe under load.** Row locks, unique indexes and a capacity check in the database. Tests race many workers for the same order.
+- **Live tracking.** Position, status and ETA over a WebSocket, with live traffic from TomTom if you have a key.
+- **Order rules.** Only legal status changes, and creating an order twice with the same key gives you one order.
+- **Payments.** Signed webhooks. Forged ones are rejected and repeated ones change nothing.
+- **AI support that can't make things up.** Claude or Gemini looks up the order and picks from sentences the program wrote from real data.
+- **Extras.** Two orders on one trip, surge-aware assignment, rate limits, and a website for customers, restaurants and riders.
+
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-docker/) with Compose v2.
 
 ```bash
-git clone https://github.com/PratimaPrit/Test-repo-live.git && cd Test-repo-live
+git clone https://github.com/PratimaPrit/Test-repo-live.git
+cd Test-repo-live
+
+# Create .env with random secrets. On Windows: .\scripts\bootstrap.ps1
 awk -F= '/=change-me$/{c="openssl rand -hex 24"; c|getline s; close(c); $0=$1"="s} 1' .env.example > .env
-docker compose up --build -d
+
+docker compose up --build -d --wait
 ```
 
-The `awk` line copies `.env.example` to `.env` and fills in random secrets. On Windows, run `.\scripts\bootstrap.ps1` instead.
+| Open | What you find |
+|---|---|
+| http://localhost:8080/docs | Every endpoint, with request and response bodies |
+| http://localhost:8080/health | `UP` when everything runs |
 
-Wait until http://localhost:8080/health says `UP`.
+### Website
 
-### Without Docker
-
-You need Java 21, PostgreSQL, Redis and RabbitMQ on your own machine. On Ubuntu or Debian:
+You need Node 22.18 or newer.
 
 ```bash
+cd frontend
+npm ci && npm run build
+npm run preview -- --port 5173
+```
+
+To host it, serve `frontend/dist`, send `/api` and `/ws` to the API, and answer every other unknown path with `index.html`.
+
+Open http://localhost:5173 and order something as **Customer**. Then accept it as **Restaurant** and deliver it as **Rider**, using the links at the top. The rider moves by itself while the site is open.
+
+| Customer | Restaurant |
+|---|---|
+| ![The menu with a filled cart](docs/images/order.png) | ![New orders waiting to be accepted](docs/images/restaurant.png) |
+
+### Your first order with curl
+
+`POST /api/eval/actors` hands out test accounts with tokens, so you don't have to sign anyone up. This takes one order from payment to delivery. It needs `jq` and `openssl`.
+
+```bash
+API=http://localhost:8080
+post() { curl -sS "$API$1" -H "Authorization: Bearer $2" -H "Content-Type: application/json" -d "$3"; }
+
+# A rider, a restaurant and a customer
+ACTORS=$(post /api/eval/actors "" '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}')
+get() { echo "$ACTORS" | jq -r "$1"; }
+CUSTOMER=$(get '.customers[0].token') RESTAURANT=$(get '.restaurants[0].token') RIDER=$(get '.riders[0].token') RIDER_ID=$(get '.riders[0].id')
+
+# Order
+ORDER=$(curl -sS $API/api/orders -H "Authorization: Bearer $CUSTOMER" -H "Content-Type: application/json" -H "Idempotency-Key: order-$RANDOM$RANDOM" \
+  -d "{\"restaurant_id\":\"$(get '.restaurants[0].id')\",\"total\":250,\"delivery_location\":{\"lat\":12.98,\"lng\":77.6}}" | jq -r .id)
+
+# Pay, as the payment provider would
+EVENT="{\"id\":\"evt_$RANDOM$RANDOM\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\"$ORDER\",\"amount\":250}}"
+T=$(date +%s)
+V1=$(printf '%s.%s' "$T" "$EVENT" | openssl dgst -sha256 -hmac whsec_aiopen_r2_test | sed 's/^.* //')
+curl -sS $API/api/payments/webhook -H "Content-Type: application/json" -H "X-Signature: t=$T,v1=$V1" -d "$EVENT"; echo
+
+# Cook, find a rider, deliver
+post /api/orders/$ORDER/status "$RESTAURANT" '{"status":"ACCEPTED"}' | jq -r .status
+post /api/orders/$ORDER/status "$RESTAURANT" '{"status":"READY"}' | jq -r .status
+sleep 3
+OFFER=$(curl -sS $API/api/riders/$RIDER_ID/offers -H "Authorization: Bearer $RIDER" | jq -r '.offers[0].offer_id')
+post /api/riders/$RIDER_ID/offers/$OFFER/accept "$RIDER" '{}' | jq -r .assignment_status
+post /api/orders/$ORDER/status "$RIDER" '{"status":"PICKED_UP"}' | jq -r .status
+post /api/orders/$ORDER/status "$RIDER" '{"status":"DELIVERED"}' | jq -r .status
+```
+
+<details>
+<summary><b>Run without Docker</b></summary>
+
+You need Java 21, PostgreSQL, Redis and RabbitMQ on your machine.
+
+```bash
+# Ubuntu or Debian
 sudo apt install openjdk-21-jdk postgresql redis-server rabbitmq-server
-```
 
-On a Mac with Homebrew:
-
-```bash
+# macOS
 brew install openjdk@21 postgresql@17 redis rabbitmq
 brew services start postgresql@17 && brew services start redis && brew services start rabbitmq
 export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" PATH="$(brew --prefix postgresql@17)/bin:$PATH"
 ```
 
-Then clone the repository, make the `.env` with the same `awk` line as above, and load it into your terminal:
+Create `.env` as above, load it, and create the two users once. On macOS, leave out `sudo` and write `psql postgres` instead of `sudo -u postgres psql`.
 
 ```bash
 set -a; . ./.env; set +a
-```
-
-PostgreSQL and RabbitMQ each need a user for Tomato. You do this once:
-
-```bash
 sudo -u postgres psql -c "create role tomato login password '$POSTGRES_PASSWORD'" -c "create database tomato owner tomato"
 sudo rabbitmqctl add_user tomato "$RABBITMQ_PASSWORD"
 sudo rabbitmqctl set_permissions tomato ".*" ".*" ".*"
 ```
 
-(On a Mac, leave out `sudo` and write `psql postgres` instead of `sudo -u postgres psql`.) Now start it:
+Start it. The tables are created on the first start.
 
 ```bash
 DATABASE_PASSWORD=$POSTGRES_PASSWORD ./mvnw -DskipTests spring-boot:run
 ```
 
-The tables appear by themselves on the first start. Next time you only need the `set -a` line and this one.
+</details>
 
-### Look around
+## Architecture
 
-There are two ways in.
-
-**Click through it.** The website has a screen for everyone: customers order and follow their food on a map, the restaurant works through its orders and edits the menu, and the rider takes deliveries. Open http://localhost:5173 after:
-
-```bash
-cd frontend && npm install && npm run build && npm run preview -- --port 5173
+```mermaid
+flowchart LR
+    C([Customer]) --> API
+    S([Restaurant]) --> API
+    R([Rider]) --> API
+    API[Tomato<br/>one Spring Boot program] <--> DB[(PostgreSQL<br/>orders, offers, payments)]
+    API <--> RE[(Redis<br/>rider positions, rate limits)]
+    API <--> Q[[RabbitMQ<br/>orders waiting for a rider]]
+    API -. traffic .-> TT[TomTom]
+    API -. support .-> AI[Claude or Gemini]
 ```
 
-Order something, then switch to "Restaurant" and "Rider" at the top to move it along. A red number shows where somebody is waiting. While the site is open, the rider rides by itself.
+Redis suggests who is near, and PostgreSQL decides who gets the order. Finding a rider never happens inside a web request: a worker takes ready orders from RabbitMQ.
 
-**Or call it.** http://localhost:8080/docs lists every endpoint with its request body.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how double assignment is prevented, what happens when a rider accepts too late, and how location writes scale.
 
-You don't need to sign anyone up to try things. While `ENABLE_EVAL_HOOKS=true`, `POST /api/eval/actors` hands you riders, restaurants and customers, each with a token:
+### Project structure
+
+| Path | What's inside |
+|---|---|
+| `src/main/java/com/tomato/fulfillment` | Menus, orders, offers and dispatch |
+| `src/main/java/com/tomato/location` | Rider positions |
+| `src/main/java/com/tomato/tracking` | The WebSocket |
+| `src/main/java/com/tomato/payment` | The payment webhook and refunds |
+| `src/main/java/com/tomato/identity` | Accounts and sign-in |
+| `src/main/java/com/tomato/support` | AI answers and tickets |
+| `src/main/java/com/tomato/common` | Tokens, IDs, errors, rate limits |
+| `src/main/resources/db/migration` | Database tables, one folder per module |
+| `frontend` | The website, in React |
+| `scripts` | Smoke test and load simulator |
+
+Every module keeps its rules in `domain` and its endpoints in `web`. What other modules may use sits at the top of the package, and a test fails the build when somebody reaches deeper.
+
+## API
+
+http://localhost:8080/docs is the full reference. These are the calls an order needs:
+
+| Call | Who | What it does |
+|---|---|---|
+| `POST /api/auth/register`, `/login`, `/refresh` | anyone | Sign up and sign in |
+| `POST /api/orders` | customer | Place an order. Needs an `Idempotency-Key` header |
+| `GET /api/orders/{id}` | its customer, restaurant, rider | Read it, with rider and ETA |
+| `POST /api/orders/{id}/status` | depends on the status | Move it on, or cancel it |
+| `POST /api/payments/webhook` | payment provider | Mark it as paid |
+| `POST /api/riders/{id}/location` | rider | Report a position, every 5 seconds |
+| `GET /api/riders/{id}/offers` | rider | See open offers |
+| `POST /api/riders/{id}/offers/{offerId}/accept` | rider | Take the order, within 30 seconds |
+| `POST /api/tracking/tickets` | customer | Start [live tracking](#live-tracking) |
+| `POST /api/support/ask` | customer | Ask about an order |
+| `GET /api/admin/delays` | admin | Late and stuck orders, with the reasons |
+| `POST /api/admin/actors` | admin | Add a restaurant or a rider |
+| `POST /api/eval/actors` | anyone, while test hooks are on | Create test accounts |
+
+**Sign-in.** Send `Authorization: Bearer <token>`. Access tokens last 15 minutes, test tokens 2 hours.
+
+**IDs** say what they belong to: `order_01h455vb4pex5vsknk084sn02q`, `rider_…`, `restaurant_…`. Treat them as text and send them back unchanged.
+
+**Idempotency.** The same `Idempotency-Key` with the same body returns the first order again. With a different body it's a 409.
+
+**Rate limits** per minute: 6,000 calls and 10 support questions per account, 30 sign-in attempts per address. After that you get a 429 with `Retry-After`.
+
+**Errors** all look alike. `details.field` names the field at fault, and `request_id` finds the call in the logs:
 
 ```json
-{"riders": 1, "restaurants": 1, "customers": 1, "near": {"lat": 12.9716, "lng": 77.5946}, "rider_capacity": 2}
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "Idempotency-Key header is required.",
+    "details": { "field": "Idempotency-Key" },
+    "request_id": "3edf644f-6b04-4e72-8740-d9c5106a97e1"
+  }
+}
 ```
 
-There's an administrator too. The email and password are `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in your `.env`.
-
-## How an order moves
+### Order status
 
 ```mermaid
 stateDiagram-v2
@@ -93,54 +216,42 @@ stateDiagram-v2
     ACCEPTED --> CANCELLED
 ```
 
-Those are the only moves. Anything else gets a 409, and so does asking for the status the order already has.
+Any other change is a 409, and so is asking for the status the order already has. Customers can cancel until the food is ready, restaurants only before they accept. If the order was paid, the refund starts by itself.
 
-A customer can cancel until the food is ready. A restaurant can only say no before it accepts. If the order was already paid, the refund starts by itself.
+### Payment webhook
 
-## Using the API
-
-Send your access token as `Authorization: Bearer <token>`. It lasts 15 minutes. Customers register themselves, and an administrator adds restaurants and riders with `POST /api/admin/actors`.
-
-Placing an order needs an `Idempotency-Key` header. If your phone loses the connection and sends the order again with the same key, you get the same order back, not a second dinner. The same key with a different body gets a 409.
-
-Every error has the same shape, and `details.field` names the field it's about:
+The header is `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. The secret is `EVAL_WEBHOOK_SECRET`.
 
 ```json
-{"error": {"code": "INVALID_INPUT", "message": "Idempotency-Key header is required.", "details": {"field": "Idempotency-Key"}, "request_id": "3edf644f-6b04-4e72-8740-d9c5106a97e1"}}
+{ "id": "evt_1", "type": "payment.succeeded", "data": { "order_id": "order_01h455vb4pex5vsknk084sn02q", "amount": 250 } }
 ```
 
-An account can make 6,000 calls a minute, which is plenty for a person and enough for a load test. Signing in is limited to 30 tries a minute per address, and support to 10 questions. After that you get a 429 with a `Retry-After` header.
-
-### Paying for an order
-
-`POST /api/payments/webhook` plays the payment provider while the test hooks are on. Sign the exact bytes you send:
-
-```python
-t = str(int(time.time()))
-signature = hmac.new(secret, t.encode() + b"." + body, hashlib.sha256).hexdigest()
-headers = {"X-Signature": f"t={t},v1={signature}"}
-```
-
-| Answer | What it means |
+| Answer | Meaning |
 |---:|---|
-| 200 | Paid. The restaurant can accept the order now |
+| 200 | Paid. The restaurant can accept the order |
 | 401 | The signature is wrong, or `t` is more than 300 seconds off |
-| 409 | We've seen this event before. Nothing changed |
+| 409 | This event was already processed. Nothing changed |
 | 422 | `amount` isn't what the order costs |
 | 503 | The database is unreachable. Send it again |
 
-### Asking support
+### Support
 
-`POST /api/support/ask` with `{"question": "Where is my order?"}` answers from the customer's newest order. Add an `order_id` to ask about another one. Administrators get every late or stuck order, with the reasons, from `GET /api/admin/delays`.
+```json
+{ "order_id": "order_01h455vb4pex5vsknk084sn02q", "question": "Where is my order?" }
+```
 
-## Watching a delivery
+Leave out `order_id` to ask about the newest order. The model reads the order through tools and then chooses which of the program's own sentences answer the question, so it can't invent a status. Questions about anything else are politely declined. The answer lists the `tool_calls` it made and the `facts` behind it.
 
-Tracking runs over a WebSocket, not SSE. A browser can't send a token when it opens one, so you trade the token for a ticket first.
+Without an AI key, or when the model is down, `ai_used` is `false` and the answer lists everything known about the order.
 
-1. Send `{"order_id": "<id>"}` to `POST /api/tracking/tickets`. The ticket works once, for 60 seconds.
+## Live tracking
+
+Tracking uses a WebSocket. Browsers can't send a token when they open one, so you trade it for a ticket first.
+
+1. `POST /api/tracking/tickets` with `{"order_id": "<id>"}`. The ticket works once, for 60 seconds.
 2. Open `ws://localhost:8080/ws/tracking?ticket=<ticket>`.
 3. Send `{"type": "subscribe", "order_id": "<id>"}`.
-4. Read the events as they come:
+4. Read the events:
 
 | `type` | When it comes |
 |---|---|
@@ -148,98 +259,80 @@ Tracking runs over a WebSocket, not SSE. A browser can't send a token when it op
 | `status` | The status or the rider changed |
 | `rider_location` | The rider moved |
 | `eta` | After each of these, with `eta_seconds` and `eta_method` |
-| `heartbeat` | Every 15 seconds. Answer `{"type": "pong"}`, or we hang up after 45 |
+| `heartbeat` | Every 15 seconds. Answer `{"type": "pong"}`, or the connection closes after 45 |
 | `error` | The order couldn't be read just now. The next event catches up |
 
-The connection closes when your access token runs out. Get a new ticket and carry on; the first `snapshot` brings you up to date.
+The connection closes when the access token runs out. Get a new ticket and carry on: the first `snapshot` brings you up to date.
 
-### Where the ETA comes from
+`eta_method` says where the ETA comes from:
 
-There's an ETA from the second you order, and `eta_method` tells you who worked it out.
+- `LIVE_TRAFFIC`: the driving time comes from TomTom. Show "©TomTom" next to it.
+- `DISTANCE_ESTIMATE`: our own formula, for when TomTom has no key, is too slow or is over its limit. It adds up the steps still to come, the straight-line distance × 1.3 at 20 km/h, and 2 minutes per stop.
 
-`LIVE_TRAFFIC` means the driving time comes from TomTom, with the traffic as it is right now. (Show "©TomTom" next to it, their terms ask for that.)
+## Configuration
 
-`DISTANCE_ESTIMATE` is our own formula. We're on TomTom's free plan, which stops at 5 calls a second and 20,000 a month. So when TomTom says no, takes too long or has no key, the formula steps in and the customer still gets an ETA:
+All settings live in `.env`. Run `docker compose up -d` after a change.
 
-```
-ETA = steps still to come + straight-line distance × 1.3 at 20 km/h + 2 minutes per stop
-```
-
-The steps still to come are 2 minutes for the restaurant to accept, 15 to cook and 4 to find a rider. Our formula knows nothing about traffic, so the ETA can jump by a few minutes when it takes over.
-
-## Settings
-
-They all live in `.env`, and [`.env.example`](.env.example) explains each one. After a change, run `docker compose up -d` again. Everything works without a single key, but these make it better:
-
-- **Smarter support answers.** Set `GEMINI_API_KEY`, or `AI_PROVIDER=claude` with `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. Without one, support shows all the facts instead of the ones that fit the question, and says `ai_used: false`.
-- **Live traffic.** Set `TOMTOM_API_KEY`, free at [developer.tomtom.com](https://developer.tomtom.com). Every update of a watched order costs a call, and `TOMTOM_DAILY_CALLS` keeps one busy day from eating the month.
-
-Choose your passwords before the first start, because PostgreSQL and RabbitMQ keep the ones they started with.
-
-## Going live
-
-Do these before the first real start:
-
-- Connect a real payment provider, then set `ENABLE_EVAL_HOOKS=false`. That switches off the test accounts and the test payment.
-- Give every secret its own random value.
-- Put a proxy with TLS in front, and set `TRUSTED_PROXY_ADDRESSES` to its address. It has to pass on the caller's address as `X-Real-IP`, or everybody shares one sign-in limit.
-- Set `ALLOWED_ORIGINS` to your own address.
-
-To update, run `docker compose up --build -d`. Need more room? Run several copies behind a load balancer, all using the same PostgreSQL, Redis and RabbitMQ. Docker keeps every part running and restarts it by itself.
-
-Some quick answers for whoever looks after it:
-
-| You see | Look here |
-|---|---|
-| Calls answer 503 | `docker compose ps` shows what isn't running |
-| Orders stay `READY` and nobody gets an offer | Is RabbitMQ up? Has a free rider within 8 km sent a position in the last minute? |
-| A rider went silent with an order | Before pickup, an administrator can take it back with `POST /api/admin/orders/{id}/reassign` |
-| A customer complains about one call | Search the logs for its `request_id` |
-
-## Finding your way around
-
-Each package in `src/main/java/com/tomato` is a module with one job:
-
-| Module | What it does | What others may use |
+| Setting | Default | What it does |
 |---|---|---|
-| `identity` | Accounts and sign-in | nothing |
-| `fulfillment` | Menus, orders, offers and dispatch | `OrdersApi`, `RefundDue` |
-| `payment` | The payment webhook and refunds | nothing |
-| `location` | Where the riders are | `RiderLocations` |
-| `tracking` | The WebSocket | nothing |
-| `support` | Questions and tickets | nothing |
-| `common` | Tokens, errors, rate limits, messaging | everything |
+| `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD` | required | Passwords of the two services. Choose them before the first start |
+| `JWT_SECRET` | required | Signs access tokens. At least 32 characters |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | none | The first administrator, created at startup |
+| `ENABLE_EVAL_HOOKS` | `false` (`true` in `.env.example`) | Test accounts and the mock payment webhook |
+| `EVAL_WEBHOOK_SECRET` | none | Signs the mock payment webhook. Required while the test hooks are on |
+| `AI_PROVIDER` | `gemini` | `gemini` or `claude` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-3.5-flash-lite` | For `gemini` |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | none | For `claude`. Both are needed |
+| `TOMTOM_API_KEY` | none | Live traffic in the ETA. Free at [developer.tomtom.com](https://developer.tomtom.com) |
+| `TOMTOM_DAILY_CALLS` | `2000` | Stops one busy day from using up the month |
+| `HTTP_PORT` | `8080` | Port of the API |
+| `ALLOWED_ORIGINS` | `http://localhost:8080` | Web addresses that may open a tracking WebSocket |
+| `TRUSTED_PROXY_ADDRESSES` | `127.0.0.1` | Proxies whose `X-Real-IP` header is believed |
+| `LOCATION_PINGS_PER_MINUTE` | `600` | Positions a rider may send |
 
-Inside, they all look alike:
+## Testing
 
-```
-fulfillment/
-  package-info.java    which modules it may use
-  OrdersApi.java       what other modules may use
-  domain/              entities, repositories and rules
-  web/                 controllers and API schemas
-```
-
-The tables are in `src/main/resources/db/migration`, one folder per module.
-
-## Tests
-
-You need Java 21, Docker, Node 22.18 or newer, and Python 3. The last two commands talk to the running system.
+You need Java 21, Docker, Node 22.18 or newer, and Python 3.
 
 ```bash
-./mvnw verify                                                           # unit tests, and dispatch races against PostgreSQL
-python3 -m unittest discover -s scripts -p 'test_*.py'                  # the simulator's own tests
-node scripts/live-smoke.mjs                                             # one order from start to finish
-python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # the Friday evening
+./mvnw verify                                            # unit tests, and dispatch races on a real PostgreSQL
+python3 -m unittest discover -s scripts -p 'test_*.py'   # the simulator's own tests
 ```
 
-The simulator's riders ride to the restaurant and then to each customer, faster than any real scooter so that it fits into two minutes. It fails if an order ever has two riders.
+These two run against a running system:
 
-Leave a minute between two smoke tests, because each one uses up the sign-in limit on purpose. If the build complains about formatting, `./mvnw spotless:apply` fixes it.
+```bash
+node scripts/live-smoke.mjs                                             # one order from start to finish
+python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # Friday evening
+```
 
-## Where it stands
+The simulator fails if an order ever has two riders. Wait a minute between two smoke tests, because each one uses up the sign-in limit on purpose.
 
-Everything marked "Done" was run and checked on a laptop, with Docker.
+CI runs all of this on every push, against the same Docker setup.
+
+## Deployment
+
+Any server with Docker can run it with `docker compose up --build -d`. Before real customers use it:
+
+- [ ] Connect a real payment provider and set `ENABLE_EVAL_HOOKS=false`. Until then, anyone who knows the webhook secret can mark an order as paid. The website needs the hooks too, so it's a demo.
+- [ ] Give every secret its own random value.
+- [ ] Put a proxy with TLS in front, set `TRUSTED_PROXY_ADDRESSES` to its address and let it send `X-Real-IP`. Otherwise everybody shares one sign-in limit.
+- [ ] Set `ALLOWED_ORIGINS` to your own address.
+- [ ] Set a spending limit with your AI provider. Tomato has none of its own.
+
+To grow, run several copies behind a load balancer, with the same PostgreSQL, Redis and RabbitMQ.
+
+### Troubleshooting
+
+| You see | What to do |
+|---|---|
+| Calls answer 503 | Run `docker compose ps` to see what isn't running |
+| Calls answer 500 | It's a bug. Search `docker compose logs app` for the `request_id` to find the stack trace |
+| `password authentication failed` in the log | The passwords in `.env` changed after the first start. Put the old ones back, or change them in PostgreSQL and RabbitMQ too |
+| Orders stay `READY` without an offer | Check that RabbitMQ is up, and that a free rider within 8 km sent a position in the last minute |
+| `degraded_reason` in a support answer | It says why no AI was used, for example `AI_NOT_CONFIGURED` or `AI_AUTH_FAILED` |
+
+## Project status
 
 | | Feature | Status |
 |---|---|---|
@@ -249,15 +342,27 @@ Everything marked "Done" was run and checked on a laptop, with Docker.
 | M4 | Dispatch with 30-second offers, safe with several workers | Done |
 | M5 | Live tracking with a changing ETA | Done |
 | M6 | Signed mock payment webhook | Done |
-| M7 | AI support and delay reasons | Done; needs a Gemini or Claude key for model answers |
+| M7 | AI support and delay reasons | Done, needs an AI key |
 | G1, G2 | Dispatch race tests, load simulator | Done |
 | Bonus | Two orders on one route, surge-aware assignment, rate limits | Done |
 
-## AI usage log
+### How we used AI
 
-| Step | How we used AI |
+| Step | What AI did |
 |---|---|
-| Architecture | We came with our own initial approach and discussed the whole architecture with AI from there |
-| Code, tests and docs | Written with Claude Opus 5.6 as the model and Oh My OpenCode for orchestration. |
+| Architecture | We came with our own approach and discussed it with AI from there |
+| Code, tests and docs | Written with Claude Opus 5.6, with Oh My OpenCode for orchestration |
 | Checking | Builds, automated tests and live runs of the whole system |
-| Inside the app | Gemini (default) or Claude chooses which order facts answer a support question. |
+| Inside the app | Claude or Gemini chooses which facts answer a support question |
+
+## Contributing
+
+Found a bug or have an idea? Open an [issue](https://github.com/PratimaPrit/Test-repo-live/issues). For a pull request:
+
+1. Read the [rules for changing the code](ARCHITECTURE.md#rules-for-changing-the-code).
+2. Run `./mvnw spotless:apply`, then `./mvnw verify`.
+3. Say in the pull request what changes for the people who use Tomato.
+
+## License
+
+No license has been chosen yet, so all rights are reserved.
