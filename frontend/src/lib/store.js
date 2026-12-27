@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-const PREFIX = 'tomato.';
+const PREFIX = 'tomato.v2.';
 const known = new Map();
 
 /** Reads a saved value. */

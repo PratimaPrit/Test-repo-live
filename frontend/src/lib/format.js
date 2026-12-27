@@ -28,7 +28,7 @@ export function distance(metres) {
 
 /** The short number people use for an order. */
 export function orderNumber(id) {
-  return id.slice(0, 6).toUpperCase();
+  return id.slice(-6).toUpperCase();
 }
 
 export function itemsText(items) {

@@ -4,7 +4,7 @@ import { clock, isPaid, itemsText, money, orderNumber, STATUS } from '../lib/for
 import { useOrders, usePoll } from '../lib/hooks.js';
 import { KITCHEN, sections } from '../lib/kitchen.js';
 import Dish from '../parts/Dish.jsx';
-import { Action, notify } from '../parts/ui.jsx';
+import { Action, Link, notify } from '../parts/ui.jsx';
 
 export default function Restaurant({ session, tab }) {
   const { restaurant } = session;
@@ -13,8 +13,8 @@ export default function Restaurant({ session, tab }) {
       <div className="between">
         <h1>{KITCHEN.name}</h1>
         <nav className="tabs" aria-label="Restaurant">
-          <a href="#/restaurant" aria-current={tab ? undefined : 'page'}>Orders</a>
-          <a href="#/restaurant/menu" aria-current={tab ? 'page' : undefined}>Menu</a>
+          <Link href="/restaurant" aria-current={tab ? undefined : 'page'}>Orders</Link>
+          <Link href="/restaurant/menu" aria-current={tab ? 'page' : undefined}>Menu</Link>
         </nav>
       </div>
       {tab === 'menu' ? <MenuEditor restaurant={restaurant} /> : <Board restaurant={restaurant} />}

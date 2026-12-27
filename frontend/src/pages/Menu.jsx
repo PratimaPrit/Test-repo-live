@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { api, pay } from '../lib/api.js';
 import { money } from '../lib/format.js';
-import { usePoll } from '../lib/hooks.js';
+import { navigate, usePoll } from '../lib/hooks.js';
 import { deliversTo, HOME, KITCHEN, sections } from '../lib/kitchen.js';
 import { save, useStored } from '../lib/store.js';
 import Dish from '../parts/Dish.jsx';
@@ -41,7 +41,7 @@ export default function Menu({ session }) {
     const placed = await api('/orders', { body, token: customer.token, headers: { 'Idempotency-Key': attempt.current.key } });
     attempt.current = {};
     save('cart', {});
-    location.hash = `/order/${placed.id}`;
+    navigate(`/order/${placed.id}`);
     await pay(placed).catch(e => notify(e.message));
   }
 

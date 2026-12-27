@@ -9,7 +9,7 @@ import { openOffers, startRiding } from './lib/rider.js';
 import { openSession } from './lib/session.js';
 import { useStored } from './lib/store.js';
 import { Logo } from './parts/icons.jsx';
-import { Empty, Notices } from './parts/ui.jsx';
+import { Empty, Link, Notices } from './parts/ui.jsx';
 import Menu from './pages/Menu.jsx';
 import Order from './pages/Order.jsx';
 import Orders from './pages/Orders.jsx';
@@ -42,26 +42,32 @@ function Pages({ session }) {
 
   const waiting = (orders ?? []).filter(order => order.status === 'PLACED' && isPaid(order)).length;
   const links = [
-    ['', 'Order food', 0],
-    ['orders', 'Your orders', 0],
+    ['', 'Customer', 0],
     ['restaurant', 'Restaurant', waiting],
     ['rider', 'Rider', offers.data?.length ?? 0],
   ];
-  const current = page === 'order' ? 'orders' : page;
+  const current = ['restaurant', 'rider'].includes(page) ? page : '';
+  const inOrders = page === 'orders' || page === 'order';
 
   return (
     <>
       <header className="top">
-        <a className="brand" href="#/" aria-label="Tomato, home"><Logo />tomato</a>
+        <Link className="brand" href="/" aria-label="Tomato, home"><Logo />tomato</Link>
         <nav aria-label="Main">
           {links.map(([path, text, count]) => (
-            <a key={path} href={`#/${path}`} aria-current={current === path ? 'page' : undefined}>
+            <Link key={path} href={`/${path}`} aria-current={current === path ? 'page' : undefined}>
               {text}{count > 0 && <span className="count" aria-label={`${count} waiting`}>{count}</span>}
-            </a>
+            </Link>
           ))}
         </nav>
       </header>
       <main>
+        {!current && (
+          <nav className="tabs customer-tabs" aria-label="Customer">
+            <Link href="/" aria-current={inOrders ? undefined : 'page'}>Order food</Link>
+            <Link href="/orders" aria-current={inOrders ? 'page' : undefined}>Your orders</Link>
+          </nav>
+        )}
         {page === 'orders' ? <Orders session={session} />
           : page === 'order' ? <Order key={detail} id={detail} session={session} />
             : page === 'restaurant' ? <Restaurant session={session} tab={detail} />
