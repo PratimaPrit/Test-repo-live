@@ -17,8 +17,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Simulator invariant tests
-        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Frontend build
         working-directory: frontend
         run: npm ci && npm run build

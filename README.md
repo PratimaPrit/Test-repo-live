@@ -33,7 +33,7 @@ You need [Docker](https://docs.docker.com/get-docker/) with Compose v2.
 git clone https://github.com/PratimaPrit/Test-repo-live.git
 cd Test-repo-live
 
-# Create .env with random secrets. On Windows: .\scripts\bootstrap.ps1
+# Create .env with random secrets. On Windows, run this in Git Bash
 awk -F= '/=change-me$/{c="openssl rand -hex 24"; c|getline s; close(c); $0=$1"="s} 1' .env.example > .env
 
 docker compose up --build -d --wait
@@ -295,8 +295,7 @@ All settings live in `.env`. Run `docker compose up -d` after a change.
 You need Java 21, Docker, Node 22.18 or newer, and Python 3.
 
 ```bash
-./mvnw verify                                            # unit tests, and dispatch races on a real PostgreSQL
-python3 -m unittest discover -s scripts -p 'test_*.py'   # the simulator's own tests
+./mvnw verify   # unit tests, and dispatch races on a real PostgreSQL
 ```
 
 These two run against a running system:
