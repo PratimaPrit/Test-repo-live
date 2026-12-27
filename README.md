@@ -11,11 +11,11 @@ Food delivery backend that gives every ready order to exactly one nearby rider a
 
 ![A customer follows the rider on a map, with the time left until delivery](docs/images/tracking.png)
 
-On a Friday evening, hundreds of orders become ready at once and all want the same few riders. Tomato gives each order to one rider, never gives a rider more than they can carry, and shows the customer where the food is. PostgreSQL enforces the first two rules, so they hold with any number of workers.
+Tomato gives each order to one rider, never gives a rider more than they can carry, and shows the customer where the food is. PostgreSQL enforces the first two rules, so they hold with any number of workers.
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
-[Quick start](#quick-start) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Project status](#project-status) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
 
 ## Features
 
@@ -61,9 +61,26 @@ Open http://localhost:5173 and order something as **Customer**. Then accept it a
 
 Something doesn't work? See [Troubleshooting](docs/running.md#troubleshooting).
 
+## Test logins
+
+The website needs no login: it creates its own test customer, restaurant and rider for every visitor. For the API on the live server, use these accounts:
+
+| Role | Email | Password |
+|---|---|---|
+| Customer | `customer@tomato.demo` | `tomato-demo-2026` |
+| Restaurant | `restaurant@tomato.demo` | `tomato-demo-2026` |
+| Rider | `rider@tomato.demo` | `tomato-demo-2026` |
+
+```bash
+curl -X POST https://friday-rush.up.railway.app/api/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"customer@tomato.demo","password":"tomato-demo-2026"}'
+```
+
+The administrator can change real data, so that login isn't public. On your own computer, it's `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+
 ## Try the API
 
-This works against the live server. Test accounts come with tokens, so you don't have to sign anyone up:
+Automated tests can get any number of accounts at once, each with its token:
 
 ```bash
 curl -X POST https://friday-rush.up.railway.app/api/eval/actors -H "Content-Type: application/json" \
@@ -160,16 +177,14 @@ You need Java 21, Docker and Python 3.
 The simulator runs against a running system:
 
 ```bash
-python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # Friday evening
+python3 scripts/simulator.py --orders 300 --riders 100 --duration 120
 ```
 
 It fails if an order ever has two riders. Add `--base https://friday-rush.up.railway.app` to run it against the live server.
 
 CI runs both on every push, against the same Docker setup.
 
-## Project status
-
-Built for a hackathon. The codes are the ones from its brief.
+## Feature status
 
 | | Feature | Status |
 |---|---|---|
@@ -183,7 +198,7 @@ Built for a hackathon. The codes are the ones from its brief.
 | G1, G2 | Dispatch race tests, load simulator | Done |
 | Bonus | Two orders on one route, surge-aware assignment, rate limits | Done |
 
-### How we used AI
+## AI usage log
 
 | Step | What AI did |
 |---|---|
