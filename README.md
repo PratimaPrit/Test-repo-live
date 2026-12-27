@@ -24,7 +24,6 @@ In our load test, 100 riders delivered 300 orders in under 95 seconds on a lapto
 | Website | https://friday-rush.up.railway.app |
 | Backend API | `https://friday-rush.up.railway.app/api` |
 | API reference, to read and try out | https://friday-rush.up.railway.app/docs |
-| OpenAPI file, for Postman and similar tools | https://friday-rush.up.railway.app/v3/api-docs |
 | Live tracking | `wss://friday-rush.up.railway.app/ws/tracking` |
 | Health check | https://friday-rush.up.railway.app/health |
 
