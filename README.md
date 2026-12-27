@@ -24,8 +24,6 @@ In our load test, 100 riders delivered 300 orders in under 95 seconds on a lapto
 | Website | https://friday-rush.up.railway.app |
 | Backend API | `https://friday-rush.up.railway.app/api` |
 | API reference, to read and try out | https://friday-rush.up.railway.app/docs |
-| Live tracking | `wss://friday-rush.up.railway.app/ws/tracking` |
-| Health check | https://friday-rush.up.railway.app/health |
 
 Put a path behind the backend address to call it, for example `POST https://friday-rush.up.railway.app/api/orders`. Most calls need a token, which you get with the [test logins](#test-logins).
 
