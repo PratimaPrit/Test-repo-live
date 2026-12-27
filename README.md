@@ -7,7 +7,7 @@ Food delivery backend that gives every ready order to exactly one nearby rider a
 ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.0-6db33f)
 ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169e1)
 
-**[Try it live](https://friday-rush.up.railway.app)** · [API reference](https://friday-rush.up.railway.app/docs) · [Health](https://friday-rush.up.railway.app/health)
+**[Try it live](https://friday-rush.up.railway.app)** · [API reference](https://friday-rush.up.railway.app/docs)
 
 ![A customer follows the rider on a map, with the time left until delivery](docs/images/tracking.png)
 
@@ -15,7 +15,20 @@ Tomato gives each order to one rider, never gives a rider more than they can car
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
-[Quick start](#quick-start) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
+[Live URLs](#live-urls) · [Quick start](#quick-start) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
+
+## Live URLs
+
+| What | URL |
+|---|---|
+| Website | https://friday-rush.up.railway.app |
+| Backend API | `https://friday-rush.up.railway.app/api` |
+| API reference, to read and try out | https://friday-rush.up.railway.app/docs |
+| OpenAPI file, for Postman and similar tools | https://friday-rush.up.railway.app/v3/api-docs |
+| Live tracking | `wss://friday-rush.up.railway.app/ws/tracking` |
+| Health check | https://friday-rush.up.railway.app/health |
+
+Put a path behind the backend address to call it, for example `POST https://friday-rush.up.railway.app/api/orders`. Most calls need a token, which you get with the [test logins](#test-logins).
 
 ## Features
 
