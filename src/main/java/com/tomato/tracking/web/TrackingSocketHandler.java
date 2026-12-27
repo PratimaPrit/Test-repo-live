@@ -1,8 +1,10 @@
 package com.tomato.tracking.web;
 
 import com.tomato.common.*;
-import com.tomato.fulfillment.OrdersApi;
+import com.tomato.common.id.OrderId;
+import com.tomato.fulfillment.*;
 import com.tomato.tracking.domain.TrackingAccess;
+import com.tomato.tracking.web.TrackingMessages.*;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Instant;
@@ -44,13 +46,13 @@ class TrackingSocketHandler extends TextWebSocketHandler {
         var connection = connections.get(session.getId());
         if (connection == null) return;
         try {
-            var body = Json.read(message.getPayload());
-            if ("pong".equals(body.get("type"))) {
+            var body = Json.read(message.getPayload(), FromClient.class);
+            if ("pong".equals(body.type())) {
                 connection.lastPong = System.currentTimeMillis();
                 return;
             }
-            boolean own = "subscribe".equals(body.get("type"))
-                    && connection.access.orderId().equals(body.get("order_id"));
+            boolean own = "subscribe".equals(body.type())
+                    && OrderId.of(connection.access.orderId()).equals(body.order_id());
             ApiException.require(own, 403, "FORBIDDEN", "Ticket is bound to one order.");
             connection.dirty = true;
             connection.subscribed = true;
@@ -76,11 +78,11 @@ class TrackingSocketHandler extends TextWebSocketHandler {
         session.close(CloseStatus.SERVER_ERROR);
     }
 
-    void orderChanged(String orderId) {
+    void orderChanged(UUID orderId) {
         markDirty(connection -> orderId.equals(connection.access.orderId()));
     }
 
-    void riderMoved(String riderId) {
+    void riderMoved(UUID riderId) {
         markDirty(connection -> riderId.equals(connection.riderId));
     }
 
@@ -118,32 +120,25 @@ class TrackingSocketHandler extends TextWebSocketHandler {
 
     private void push(TrackingConnection connection) {
         try {
-            Map<String, Object> order;
+            TrackedOrder tracked;
             connection.lastRefresh = System.currentTimeMillis();
             try {
-                order = orders.tracking(connection.access.orderId());
+                tracked = orders.tracking(connection.access.orderId());
             } catch (DataAccessException | TransactionException e) {
-                send(connection, "error", Json.map("code", "SNAPSHOT_UNAVAILABLE", "retryable", true));
+                send(connection, Type.ERROR, new Failure("SNAPSHOT_UNAVAILABLE", true));
                 return;
             }
-            connection.access.actor().order(order);
-            long version = (long) order.get("version");
+            var order = tracked.order();
+            connection.access.actor().order(order.parties());
+            long version = order.version();
             if (version < connection.version) return;
-            String type =
-                    connection.version < 0 ? "snapshot" : version > connection.version ? "status" : "rider_location";
+            var type = connection.version < 0
+                    ? Type.SNAPSHOT
+                    : version > connection.version ? Type.STATUS : Type.RIDER_LOCATION;
             connection.version = version;
-            connection.riderId = Json.str(order.get("rider_id"));
-            send(connection, type, order);
-            send(
-                    connection,
-                    "eta",
-                    Json.map(
-                            "eta_seconds",
-                            order.get("eta_seconds"),
-                            "eta_method",
-                            order.get("eta_method"),
-                            "as_of",
-                            order.get("as_of")));
+            connection.riderId = order.parties().riderId();
+            send(connection, type, tracked);
+            send(connection, Type.ETA, new Eta(order.eta_seconds(), order.eta_method(), tracked.as_of()));
         } catch (ApiException e) {
             close(connection, CloseStatus.POLICY_VIOLATION);
         } catch (IOException | RuntimeException e) {
@@ -156,24 +151,21 @@ class TrackingSocketHandler extends TextWebSocketHandler {
         for (var connection : connections.values()) {
             try {
                 connection.socket.sendMessage(new PingMessage());
-                send(
-                        connection,
-                        "heartbeat",
-                        Json.map("server_time", Instant.now().toString()));
+                send(connection, Type.HEARTBEAT, new Heartbeat(Instant.now()));
             } catch (IOException | RuntimeException e) {
                 close(connection, CloseStatus.SERVER_ERROR);
             }
         }
     }
 
-    private static void send(TrackingConnection connection, String type, Object data) throws IOException {
-        var event = Json.map(
-                "event_id", UUID.randomUUID().toString(),
-                "type", type,
-                "order_id", connection.access.orderId(),
-                "occurred_at", Instant.now().toString(),
-                "order_version", Math.max(0, connection.version),
-                "data", data);
+    private static <T> void send(TrackingConnection connection, Type type, T data) throws IOException {
+        var event = new Event<>(
+                UUID.randomUUID(),
+                type,
+                OrderId.of(connection.access.orderId()),
+                Instant.now(),
+                Math.max(0, connection.version),
+                data);
         connection.socket.sendMessage(new TextMessage(Json.write(event)));
     }
 

@@ -1,8 +1,10 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
-import com.tomato.common.security.Actor;
-import com.tomato.location.RiderLocations;
+import com.tomato.common.id.*;
+import com.tomato.common.security.*;
+import com.tomato.fulfillment.*;
+import com.tomato.location.*;
 import java.time.*;
 import java.util.*;
 import org.springframework.dao.DataAccessException;
@@ -18,9 +20,7 @@ public class OrderQueryService {
     private static final Duration ACCEPTANCE = Duration.ofMinutes(2);
     private static final Duration COOKING = Duration.ofMinutes(20);
     private static final Duration RIDER_SEARCH = Duration.ofMinutes(2);
-    private static final List<String> ON_TIME = List.of("NOT_DELAYED");
-    /** The ETA method when TomTom answered. */
-    public static final String LIVE_TRAFFIC = "LIVE_TRAFFIC";
+    private static final List<DelayReason> ON_TIME = List.of(DelayReason.NOT_DELAYED);
 
     private final OrderRepository orders;
     private final OfferRepository offers;
@@ -41,8 +41,8 @@ public class OrderQueryService {
         this.traffic = traffic;
     }
 
-    private Order find(String orderId) {
-        return orders.findById(Json.id(orderId)).orElseThrow(ApiException::notFound);
+    private Order find(UUID orderId) {
+        return orders.findById(orderId).orElseThrow(ApiException::notFound);
     }
 
     /** The newest order of a customer. */
@@ -51,66 +51,62 @@ public class OrderQueryService {
     }
 
     /** The newest orders of a customer, restaurant or rider. */
-    public List<Map<String, Object>> ordersOf(Actor actor) {
-        actor.require("customer", "restaurant", "rider");
-        var id = Json.id(actor.id());
-        var found = actor.is("customer")
-                ? orders.findTop50ByCustomerIdOrderByCreatedAtDesc(id)
-                : actor.is("restaurant")
-                        ? orders.findTop50ByRestaurantIdOrderByCreatedAtDesc(id)
-                        : orders.findTop50ByRiderIdOrderByCreatedAtDesc(id);
+    public List<OrderView> ordersOf(Actor actor) {
+        actor.require(Role.CUSTOMER, Role.RESTAURANT, Role.RIDER);
+        var found = actor.is(Role.CUSTOMER)
+                ? orders.findTop50ByCustomerIdOrderByCreatedAtDesc(actor.id())
+                : actor.is(Role.RESTAURANT)
+                        ? orders.findTop50ByRestaurantIdOrderByCreatedAtDesc(actor.id())
+                        : orders.findTop50ByRiderIdOrderByCreatedAtDesc(actor.id());
         return found.stream().map(OrderMapper::toView).toList();
     }
 
-    public Map<String, Object> view(String orderId) {
+    public OrderView view(UUID orderId) {
         return OrderMapper.toView(find(orderId));
     }
 
     /** The order with its rider and ETA, for someone who may see it. */
-    public Map<String, Object> view(String orderId, Actor reader) {
+    public TrackedOrder tracking(UUID orderId, Actor reader) {
         var order = find(orderId);
         reader.order(order.parties());
-        var view = tracking(order);
-        view.remove("as_of");
-        return view;
+        return tracking(order);
     }
 
     /** The order with its rider and ETA. */
-    public Map<String, Object> tracking(String orderId) {
+    public TrackedOrder tracking(UUID orderId) {
         return tracking(find(orderId));
     }
 
-    private Map<String, Object> tracking(Order order) {
+    private TrackedOrder tracking(Order order) {
         boolean finished = order.is(OrderStatus.DELIVERED) || order.is(OrderStatus.CANCELLED);
         var rider = finished || order.riderId == null ? null : position(order);
         var view = OrderMapper.toView(order);
-        view.put("rider", rider);
-        view.put("as_of", Instant.now().toString());
-        if (!finished) addEta(view, remainingTrip(order, rider));
-        return view;
+        if (!finished) view = withEta(view, remainingTrip(order, rider));
+        return new TrackedOrder(view, rider, Instant.now());
     }
 
     /** Adds the ETA from TomTom, or from the distance if TomTom can't answer. */
-    private void addEta(Map<String, Object> view, RemainingTrip trip) {
+    private OrderView withEta(OrderView view, RemainingTrip trip) {
         var driving = traffic.drivingSeconds(trip.route());
-        view.put("eta_seconds", driving.isPresent() ? trip.seconds(driving.getAsLong()) : trip.estimate());
-        if (driving.isPresent()) view.put("eta_method", LIVE_TRAFFIC);
+        return driving.isPresent()
+                ? view.withEta(trip.seconds(driving.getAsLong()), EtaMethod.LIVE_TRAFFIC)
+                : view.withEta(trip.estimate(), EtaMethod.DISTANCE_ESTIMATE);
     }
 
-    private Map<String, Object> position(Order order) {
+    private RiderPosition position(Order order) {
         try {
             return locations.of(order.riderId, order.evaluation);
         } catch (DataAccessException e) {
-            return Json.map("rider_id", order.riderId, "stale", true, "online", false);
+            return RiderPosition.unknown(RiderId.of(order.riderId));
         }
     }
 
     /** The way from the rider, or from the restaurant, to the customer. */
-    private RemainingTrip remainingTrip(Order order, Map<String, Object> rider) {
+    private RemainingTrip remainingTrip(Order order, RiderPosition rider) {
         var fromRestaurant = RemainingTrip.fromRestaurant(order, Instant.now());
-        if (rider == null || rider.get("lat") == null) return fromRestaurant;
+        if (rider == null || !rider.known()) return fromRestaurant;
         var route = new ArrayList<Geo.Point>();
-        route.add(new Geo.Point((double) rider.get("lat"), (double) rider.get("lng")));
+        route.add(new Geo.Point(rider.lat(), rider.lng()));
         boolean onBoard = order.is(OrderStatus.PICKED_UP);
         if (!onBoard) route.add(new Geo.Point(order.pickupLat, order.pickupLng));
         for (var stop : orders.carriedBy(order.riderId)) {
@@ -122,35 +118,32 @@ public class OrderQueryService {
     }
 
     /** Whether the order is late, and why. */
-    public Map<String, Object> delays(String orderId) {
-        var order = find(orderId);
+    public DelayReport delays(UUID orderId) {
+        return delays(find(orderId));
+    }
+
+    private DelayReport delays(Order order) {
         var now = Instant.now();
         var ended = order.deliveredAt != null ? order.deliveredAt : order.cancelledAt;
         boolean cancelled = order.is(OrderStatus.CANCELLED);
         boolean targetPassed = (ended == null ? now : ended).isAfter(order.promisedDeliveryAt);
         boolean late = targetPassed && !cancelled;
-        return Json.map(
-                "order_id",
-                orderId,
-                "status",
-                order.status.name(),
-                "is_late",
+        return new DelayReport(
+                OrderId.of(order.id),
+                order.status,
                 late,
-                "target_passed",
                 targetPassed,
-                "delay_reasons",
                 cancelled ? ON_TIME : reasons(order, late, now),
-                "as_of",
-                now.toString(),
-                "order_version",
+                now,
                 order.version);
     }
 
-    private List<String> reasons(Order order, boolean late, Instant now) {
-        var reasons = new ArrayList<String>();
-        if (isSlow(order.createdAt, order.paidAt, PAYMENT, late, now)) reasons.add("PAYMENT_PENDING");
-        if (isSlow(order.paidAt, order.acceptedAt, ACCEPTANCE, late, now)) reasons.add("RESTAURANT_ACCEPTANCE_PENDING");
-        if (isSlow(order.acceptedAt, order.readyAt, COOKING, late, now)) reasons.add("PREPARATION_DELAY");
+    private List<DelayReason> reasons(Order order, boolean late, Instant now) {
+        var reasons = new ArrayList<DelayReason>();
+        if (isSlow(order.createdAt, order.paidAt, PAYMENT, late, now)) reasons.add(DelayReason.PAYMENT_PENDING);
+        if (isSlow(order.paidAt, order.acceptedAt, ACCEPTANCE, late, now))
+            reasons.add(DelayReason.RESTAURANT_ACCEPTANCE_PENDING);
+        if (isSlow(order.acceptedAt, order.readyAt, COOKING, late, now)) reasons.add(DelayReason.PREPARATION_DELAY);
         var assignedAt = order.riderId == null
                 ? null
                 : assignments
@@ -163,12 +156,12 @@ public class OrderQueryService {
             boolean nobody = assignedAt == null
                     ? order.latestSearchCount != null && order.latestSearchCount == 0
                     : !expired && !declined;
-            if (nobody) reasons.add("NO_AVAILABLE_RIDER");
-            if (expired) reasons.add("OFFER_TIMEOUT");
+            if (nobody) reasons.add(DelayReason.NO_AVAILABLE_RIDER);
+            if (expired) reasons.add(DelayReason.OFFER_TIMEOUT);
         }
         boolean underway = order.riderId != null && !order.is(OrderStatus.DELIVERED);
-        if (underway && Boolean.TRUE.equals(position(order).get("stale"))) reasons.add("RIDER_LOCATION_STALE");
-        if (late) reasons.add("DELIVERY_DELAY");
+        if (underway && position(order).stale()) reasons.add(DelayReason.RIDER_LOCATION_STALE);
+        if (late) reasons.add(DelayReason.DELIVERY_DELAY);
         return reasons.isEmpty() ? ON_TIME : reasons;
     }
 
@@ -179,26 +172,26 @@ public class OrderQueryService {
     }
 
     /** Lists the delayed orders. */
-    public List<Map<String, Object>> delayed(Actor admin) {
-        admin.require("admin");
+    public List<DelayReport> delayed(Actor admin) {
+        admin.require(Role.ADMIN);
         var now = Times.now();
         var ids = new LinkedHashSet<>(orders.overdue(
                 now, now.minus(PAYMENT), now.minus(ACCEPTANCE), now.minus(COOKING), now.minus(RIDER_SEARCH)));
         ids.addAll(orders.withRider());
         return ids.stream()
-                .map(id -> delays(id.toString()))
-                .filter(delay -> !ON_TIME.equals(delay.get("delay_reasons")))
+                .map(this::delays)
+                .filter(delay -> !ON_TIME.equals(delay.delay_reasons()))
                 .toList();
     }
 
     /** Counts the assignments of the order. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Map<String, Object> assignmentAudit(String orderId, Actor reader) {
-        reader.require("customer", "admin");
+    public AssignmentAudit assignmentAudit(UUID orderId, Actor reader) {
+        reader.require(Role.CUSTOMER, Role.ADMIN);
         var order = find(orderId);
         reader.order(order.parties());
-        return Json.map(
-                "active_assignments", assignments.countByOrderIdAndStatus(order.id, AssignmentStatus.ACTIVE),
-                "total_assignments", assignments.countByOrderId(order.id));
+        return new AssignmentAudit(
+                assignments.countByOrderIdAndStatus(order.id, AssignmentStatus.ACTIVE),
+                assignments.countByOrderId(order.id));
     }
 }

@@ -1,9 +1,10 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
-import com.tomato.common.security.Actor;
-import com.tomato.fulfillment.RefundDue;
-import java.util.*;
+import com.tomato.common.security.*;
+import com.tomato.fulfillment.*;
+import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
@@ -29,45 +30,37 @@ public class OrderService {
         this.announcer = announcer;
     }
 
-    public Map<String, Object> changeStatus(String orderId, String status, String reason, Actor actor) {
-        var next = parse(status);
-        return lock.locked(Json.id(orderId), order -> {
+    public OrderView changeStatus(UUID orderId, OrderStatus next, String reason, Actor actor) {
+        boolean changesTrip = next == OrderStatus.PICKED_UP || next == OrderStatus.DELIVERED;
+        Function<Order, OrderView> change = order -> {
             actor.order(order.parties());
             authorize(actor, order, next);
             ApiException.require(!order.is(next), 409, "ILLEGAL_TRANSITION", "The order is already " + next + ".");
             requireLegal(order, next);
             apply(order, next);
             order.status = next;
-            journal.changed(order, actor.id(), reason);
+            journal.changed(order, actor.id().toString(), reason);
             return OrderMapper.toView(order);
-        });
-    }
-
-    private static OrderStatus parse(String status) {
-        try {
-            return OrderStatus.valueOf(status);
-        } catch (IllegalArgumentException e) {
-            throw ApiException.invalid(
-                    "status", "INVALID_INPUT", "status must be one of " + Arrays.toString(OrderStatus.values()) + ".");
-        }
+        };
+        return changesTrip ? lock.lockedWithTrip(orderId, change) : lock.locked(orderId, change);
     }
 
     private static void authorize(Actor actor, Order order, OrderStatus next) {
         switch (next) {
             case PLACED -> throw ApiException.conflict("ILLEGAL_TRANSITION", "An order is placed only once.");
-            case ACCEPTED, READY -> actor.require("restaurant");
+            case ACCEPTED, READY -> actor.require(Role.RESTAURANT);
             case PICKED_UP, DELIVERED -> {
-                actor.require("rider");
+                actor.require(Role.RIDER);
                 ApiException.require(
-                        actor.id().equals(Json.str(order.riderId)),
+                        actor.id().equals(order.riderId),
                         403,
                         "FORBIDDEN",
                         "Only the assigned rider may update this order.");
             }
             case CANCELLED -> {
-                actor.require("customer", "restaurant", "admin");
+                actor.require(Role.CUSTOMER, Role.RESTAURANT, Role.ADMIN);
                 boolean tooLate =
-                        actor.is("restaurant") && !order.is(OrderStatus.PLACED) && !order.is(OrderStatus.CANCELLED);
+                        actor.is(Role.RESTAURANT) && !order.is(OrderStatus.PLACED) && !order.is(OrderStatus.CANCELLED);
                 ApiException.require(
                         !tooLate, 409, "ILLEGAL_TRANSITION", "Restaurant rejection is allowed before acceptance only.");
             }
@@ -99,7 +92,7 @@ public class OrderService {
                 order.pickedUpAt = now;
             }
             case DELIVERED -> {
-                slots.endAssignment(order, AssignmentStatus.DELIVERED);
+                slots.endDelivery(order);
                 order.deliveredAt = now;
             }
             case CANCELLED -> {
@@ -111,20 +104,5 @@ public class OrderService {
             }
             case PLACED -> throw new IllegalStateException("No order moves back to PLACED.");
         }
-    }
-
-    /** Takes an order back from its rider and dispatches it again. */
-    public Map<String, Object> reassign(String orderId, String reason, Actor admin) {
-        admin.require("admin");
-        return lock.locked(Json.id(orderId), order -> {
-            ApiException.require(
-                    order.is(OrderStatus.READY), 409, "ILLEGAL_TRANSITION", "Only a READY order can be reassigned.");
-            if (order.riderId != null) slots.endAssignment(order, AssignmentStatus.REVOKED);
-            offers.pendingFor(order.id).forEach(offer -> slots.finishOffer(offer, OfferStatus.REVOKED));
-            order.riderId = null;
-            journal.changed(order, admin.id(), reason);
-            journal.queueDispatch(order);
-            return OrderMapper.toView(order);
-        });
     }
 }

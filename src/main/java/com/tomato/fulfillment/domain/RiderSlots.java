@@ -40,10 +40,10 @@ class RiderSlots {
         if (order.awaitsRider()) journal.queueDispatch(order);
     }
 
-    void endAssignment(Order order, AssignmentStatus status) {
+    void endDelivery(Order order) {
         lock(order.riderId).finishOrder();
         assignments
                 .findByOrderIdAndStatus(order.id, AssignmentStatus.ACTIVE)
-                .ifPresent(assignment -> assignment.finish(status, Times.now()));
+                .ifPresent(assignment -> assignment.deliver(Times.now()));
     }
 }

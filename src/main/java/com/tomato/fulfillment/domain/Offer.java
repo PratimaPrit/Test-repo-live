@@ -1,9 +1,10 @@
 package com.tomato.fulfillment.domain;
 
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.*;
 import java.util.UUID;
-import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.*;
 
 /** An order offered to one rider. */
 @Entity
@@ -13,7 +14,7 @@ class Offer {
     static final Duration LIFETIME = Duration.ofSeconds(30);
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)

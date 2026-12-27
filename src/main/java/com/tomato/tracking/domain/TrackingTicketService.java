@@ -24,44 +24,32 @@ public class TrackingTicketService {
         this.tokens = tokens;
     }
 
-    public Map<String, Object> issue(String orderId, Actor actor) {
-        actor.order(orders.view(orderId));
+    /** What Redis keeps about a ticket. The access token is not part of it. */
+    record Stored(UUID actor_id, Role role, boolean evaluation, UUID order_id, long expires) {}
+
+    public TrackingTicket issue(UUID orderId, Actor actor) {
+        actor.order(orders.view(orderId).parties());
         long expiresAt = tokens.verify(actor.token()).getExpiresAt().getEpochSecond();
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        var access = Json.map(
-                "actor_id",
-                actor.id(),
-                "role",
-                actor.role(),
-                "evaluation",
-                actor.evaluation(),
-                "order_id",
-                orderId,
-                "expires",
-                expiresAt);
-        redis.opsForValue().set(key(ticket), Json.write(access), LIFETIME);
-        return Json.map("ticket", ticket, "expires_in", LIFETIME.toSeconds());
+        var stored = new Stored(actor.id(), actor.role(), actor.evaluation(), orderId, expiresAt);
+        redis.opsForValue().set(key(ticket), Json.write(stored), LIFETIME);
+        return new TrackingTicket(ticket, LIFETIME.toSeconds());
     }
 
     /** Uses up a ticket. */
     public TrackingAccess consume(String ticket) {
         ApiException.require(
                 ticket != null && ticket.length() < 200, 401, "INVALID_TICKET", "A tracking ticket is required.");
-        String stored = redis.opsForValue().getAndDelete(key(ticket));
-        ApiException.require(stored != null, 401, "INVALID_TICKET", "Tracking ticket is expired or used.");
-        var access = Json.read(stored);
-        long expiresAt = ((Number) access.get("expires")).longValue();
-        ApiException.require(expiresAt > Instant.now().getEpochSecond(), 401, "TOKEN_EXPIRED", "Access token expired.");
-        var actor = new Actor(
-                Json.text(access, "actor_id"),
-                Json.text(access, "role"),
-                Boolean.TRUE.equals(access.get("evaluation")),
-                null);
-        String orderId = Json.text(access, "order_id");
-        actor.order(orders.view(orderId));
-        return new TrackingAccess(actor, orderId, expiresAt);
+        String text = redis.opsForValue().getAndDelete(key(ticket));
+        ApiException.require(text != null, 401, "INVALID_TICKET", "Tracking ticket is expired or used.");
+        var stored = Json.read(text, Stored.class);
+        ApiException.require(
+                stored.expires() > Instant.now().getEpochSecond(), 401, "TOKEN_EXPIRED", "Access token expired.");
+        var actor = new Actor(stored.actor_id(), stored.role(), stored.evaluation(), null);
+        actor.order(orders.view(stored.order_id()).parties());
+        return new TrackingAccess(actor, stored.order_id(), stored.expires());
     }
 
     /** Makes the Redis key of a ticket. */

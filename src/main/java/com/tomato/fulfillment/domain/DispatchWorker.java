@@ -1,6 +1,7 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
+import com.tomato.fulfillment.OrderMessage;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -26,8 +27,8 @@ class DispatchWorker {
 
     @RabbitListener(queues = DispatchQueueConfig.DISPATCH_QUEUE)
     void receive(Message message) {
-        var event = Json.read(new String(message.getBody(), StandardCharsets.UTF_8));
-        dispatchService.dispatch(Json.id(Json.text(Json.object(event.get("data")), "order_id")));
+        var news = Json.read(new String(message.getBody(), StandardCharsets.UTF_8), OrderMessage.class);
+        dispatchService.dispatch(news.data().order_id());
     }
 
     @Scheduled(fixedDelay = 1000)

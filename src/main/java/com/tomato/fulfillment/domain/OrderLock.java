@@ -23,12 +23,24 @@ class OrderLock {
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    /** Runs the work while the order is locked. */
+    /** Runs the work while the order is locked. For changes that leave the riders alone. */
     <T> T locked(UUID orderId, Function<Order, T> work) {
+        return transaction.execute(status -> work.apply(lock(orderId)));
+    }
+
+    /**
+     * Runs the work while the restaurant and the order are locked. For everything that changes a rider's trip, because
+     * a trip holds several orders of one restaurant.
+     */
+    <T> T lockedWithTrip(UUID orderId, Function<Order, T> work) {
         UUID restaurantId = orders.restaurantOf(orderId).orElseThrow(ApiException::notFound);
         return transaction.execute(status -> {
             AdvisoryLock.hold(entities, RESTAURANT_SCOPE, restaurantId.toString());
-            return work.apply(orders.findLockedById(orderId).orElseThrow(ApiException::notFound));
+            return work.apply(lock(orderId));
         });
+    }
+
+    private Order lock(UUID orderId) {
+        return orders.findLockedById(orderId).orElseThrow(ApiException::notFound);
     }
 }

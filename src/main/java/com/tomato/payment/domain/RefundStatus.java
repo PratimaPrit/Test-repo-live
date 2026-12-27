@@ -1,6 +1,6 @@
 package com.tomato.payment.domain;
 
-enum RefundStatus {
+public enum RefundStatus {
     PENDING,
     SUCCEEDED
 }

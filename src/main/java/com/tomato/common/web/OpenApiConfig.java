@@ -31,7 +31,7 @@ class OpenApiConfig {
     @Bean
     OpenApiCustomizer sharedDocs() {
         return api -> {
-            ModelConverters.getInstance(true).readAll(Docs.ErrorResponse.class).forEach(api::schema);
+            ModelConverters.getInstance(true).readAll(ErrorResponse.class).forEach(api::schema);
             var json = new MediaType().schema(new Schema<>().$ref("ErrorResponse"));
             var error = new ApiResponse()
                     .description("The request was refused")

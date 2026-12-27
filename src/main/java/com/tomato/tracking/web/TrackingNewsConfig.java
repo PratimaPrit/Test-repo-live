@@ -2,10 +2,9 @@ package com.tomato.tracking.web;
 
 import com.tomato.common.Json;
 import com.tomato.common.messaging.Broker;
-import com.tomato.fulfillment.OrdersApi;
-import com.tomato.location.RiderLocations;
+import com.tomato.fulfillment.*;
+import com.tomato.location.*;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.UUID;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -33,7 +32,7 @@ class TrackingNewsConfig {
         var container = new SimpleMessageListenerContainer(connectionFactory);
         container.setQueues(orderChangesQueue);
         container.setMessageListener(message -> handler.orderChanged(
-                Json.text(Json.object(read(message.getBody()).get("data")), "order_id")));
+                read(message.getBody(), OrderMessage.class).data().order_id()));
         return container;
     }
 
@@ -43,12 +42,13 @@ class TrackingNewsConfig {
         var container = new RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
         container.addMessageListener(
-                (message, pattern) -> handler.riderMoved(Json.text(read(message.getBody()), "rider_id")),
+                (message, pattern) -> handler.riderMoved(
+                        read(message.getBody(), RiderMoved.class).rider_id()),
                 new ChannelTopic(RiderLocations.CHANNEL));
         return container;
     }
 
-    private static Map<String, Object> read(byte[] body) {
-        return Json.read(new String(body, StandardCharsets.UTF_8));
+    private static <T> T read(byte[] body, Class<T> type) {
+        return Json.read(new String(body, StandardCharsets.UTF_8), type);
     }
 }

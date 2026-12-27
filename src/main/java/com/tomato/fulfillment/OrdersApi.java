@@ -10,9 +10,6 @@ public class OrdersApi {
     /** The message sent when an order has changed. */
     public static final String ORDER_CHANGED = "order.changed";
 
-    /** The ETA method when TomTom answered. */
-    public static final String LIVE_TRAFFIC = OrderQueryService.LIVE_TRAFFIC;
-
     private final OrderQueryService queries;
     private final OrderPaymentService payments;
     private final RiderService riders;
@@ -34,22 +31,22 @@ public class OrdersApi {
         return queries.latestOf(customerId);
     }
 
-    public Map<String, Object> view(String orderId) {
+    public OrderView view(UUID orderId) {
         return queries.view(orderId);
     }
 
     /** The order with its rider and ETA. */
-    public Map<String, Object> tracking(String orderId) {
+    public TrackedOrder tracking(UUID orderId) {
         return queries.tracking(orderId);
     }
 
     /** Whether the order is late, and why. */
-    public Map<String, Object> delays(String orderId) {
+    public DelayReport delays(UUID orderId) {
         return queries.delays(orderId);
     }
 
     /** Locks an order until the transaction ends, and returns it. */
-    public Map<String, Object> hold(UUID orderId) {
+    public OrderView hold(UUID orderId) {
         return payments.hold(orderId);
     }
 

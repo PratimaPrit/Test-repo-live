@@ -33,16 +33,16 @@ public class Tokens {
         decoder = nimbus;
     }
 
-    public String issue(String id, String role, boolean evaluation, int ttl) {
+    public String issue(UUID id, Role role, boolean evaluation, int ttl) {
         var now = Instant.now();
         var claims = JwtClaimsSet.builder()
                 .issuer("tomato")
-                .subject(id)
+                .subject(id.toString())
                 .audience(List.of(AUDIENCE))
                 .issuedAt(now)
                 .expiresAt(now.plusSeconds(ttl))
                 .id(UUID.randomUUID().toString())
-                .claim("role", role)
+                .claim("role", role.code())
                 .claim("evaluation", evaluation)
                 .build();
         return encoder.encode(JwtEncoderParameters.from(

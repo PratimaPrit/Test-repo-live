@@ -1,7 +1,8 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
-import com.tomato.common.security.Actor;
+import com.tomato.common.id.MenuItemId;
+import com.tomato.common.security.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,52 +25,36 @@ public class RestaurantService {
         if (evaluation) menuItems.save(new MenuItem(id, "Evaluation meal", 12500));
     }
 
-    public Map<String, Object> menu(String restaurantId, Actor reader) {
-        var restaurant = restaurants.findById(Json.id(restaurantId)).orElseThrow(ApiException::notFound);
+    public List<MenuItemView> menu(UUID restaurantId, Actor reader) {
+        var restaurant = restaurants.findById(restaurantId).orElseThrow(ApiException::notFound);
         ApiException.require(reader.sees(restaurant.evaluation), 404, "NOT_FOUND", "Restaurant not found.");
-        var items = menuItems.findByRestaurantIdOrderById(restaurant.id).stream()
-                .map(item -> Json.map(
-                        "id",
-                        item.id,
-                        "name",
-                        item.name,
-                        "price",
-                        Money.rupees(item.pricePaise),
-                        "currency",
-                        "INR",
-                        "available",
-                        item.available))
+        return menuItems.findByRestaurantIdOrderById(restaurantId).stream()
+                .map(MenuItemView::of)
                 .toList();
-        return Json.map("items", items);
     }
 
-    public Map<String, Object> addItem(String restaurantId, Map<String, Object> body, Actor actor) {
+    public MenuItemId addItem(UUID restaurantId, NewMenuItem dish, Actor actor) {
         requireOwner(restaurantId, actor);
-        Json.text(body, "name");
-        var item = new MenuItem(Json.id(restaurantId), itemName(body, null), Money.paise(body, "price"));
-        return Json.map("id", menuItems.save(item).id);
+        Checks.valid(dish);
+        var item = new MenuItem(restaurantId, dish.name(), Money.paise(dish.price(), "price"));
+        return MenuItemId.of(menuItems.save(item).id);
     }
 
     @Transactional
-    public Map<String, Object> changeItem(String restaurantId, String itemId, Map<String, Object> body, Actor actor) {
+    public void changeItem(UUID restaurantId, UUID itemId, MenuItemChange change, Actor actor) {
         requireOwner(restaurantId, actor);
-        var item = menuItems
-                .findByIdAndRestaurantId(Json.id(itemId), Json.id(restaurantId))
-                .orElseThrow(ApiException::notFound);
-        item.name = itemName(body, item.name);
-        if (body.containsKey("price")) item.pricePaise = Money.paise(body, "price");
-        item.available = Json.bool(body, "available", item.available);
-        return Json.map("id", itemId);
+        var item = menuItems.findByIdAndRestaurantId(itemId, restaurantId).orElseThrow(ApiException::notFound);
+        Checks.valid(change);
+        if (change.name() != null) {
+            ApiException.require(!change.name().isBlank(), 400, "INVALID_INPUT", "Menu name is required.");
+            item.name = change.name();
+        }
+        if (change.price() != null) item.pricePaise = Money.paise(change.price(), "price");
+        if (change.available() != null) item.available = change.available();
     }
 
-    private static void requireOwner(String restaurantId, Actor actor) {
-        actor.require("restaurant", "admin");
+    private static void requireOwner(UUID restaurantId, Actor actor) {
+        actor.require(Role.RESTAURANT, Role.ADMIN);
         actor.self(restaurantId);
-    }
-
-    private static String itemName(Map<String, Object> body, String current) {
-        String name = Json.optionalText(body, "name", current, 200);
-        ApiException.require(!name.isBlank(), 400, "INVALID_INPUT", "Menu name is required.");
-        return name;
     }
 }

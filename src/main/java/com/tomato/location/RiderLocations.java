@@ -17,22 +17,17 @@ public class RiderLocations {
     }
 
     /** Stores a position and tells the trackers. */
-    public Map<String, Object> save(String riderId, boolean evaluation, Map<String, Object> body) {
-        return locationService.save(riderId, evaluation, body);
+    public void save(UUID riderId, boolean evaluation, Ping ping) {
+        locationService.save(riderId, evaluation, ping);
     }
 
     /** The last known position of a rider. */
-    public Map<String, Object> of(UUID riderId, boolean evaluation) {
+    public RiderPosition of(UUID riderId, boolean evaluation) {
         return locationService.position(riderId, evaluation);
     }
 
     /** Riders online within the radius, nearest first. */
-    public List<Map<String, Object>> near(double lat, double lng, double radiusKm, boolean evaluation) {
+    public List<NearbyRider> near(double lat, double lng, double radiusKm, boolean evaluation) {
         return locationService.near(lat, lng, radiusKm, evaluation);
-    }
-
-    /** Whether the rider is online. */
-    public static boolean isFresh(Map<String, Object> position) {
-        return LocationService.isFresh(position);
     }
 }

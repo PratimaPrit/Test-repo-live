@@ -1,10 +1,12 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.Times;
+import com.tomato.fulfillment.OrderMessage;
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
-import java.util.*;
-import org.hibernate.annotations.JdbcTypeCode;
+import java.util.UUID;
+import org.hibernate.annotations.*;
 import org.hibernate.type.SqlTypes;
 
 /** A message waiting to be sent to RabbitMQ. */
@@ -12,7 +14,7 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "outbox", schema = "fulfillment")
 class OutboxMessage {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false, updatable = false)
@@ -23,7 +25,7 @@ class OutboxMessage {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, updatable = false)
-    Map<String, Object> payload;
+    OrderMessage.Data payload;
 
     @Column(nullable = false, updatable = false)
     Instant createdAt;
@@ -32,10 +34,10 @@ class OutboxMessage {
 
     protected OutboxMessage() {}
 
-    OutboxMessage(String eventType, UUID orderId, Map<String, Object> payload) {
+    OutboxMessage(String eventType, UUID orderId) {
         this.eventType = eventType;
         this.orderId = orderId;
-        this.payload = payload;
+        this.payload = new OrderMessage.Data(orderId);
         this.createdAt = Times.now();
     }
 }

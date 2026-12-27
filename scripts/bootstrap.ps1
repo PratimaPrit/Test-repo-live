@@ -27,7 +27,6 @@ $values = [ordered]@{
   GEMINI_MODEL='gemini-3.5-flash-lite'
   ANTHROPIC_API_KEY=''
   ANTHROPIC_MODEL=''
-  AI_DAILY_TOKEN_BUDGET='100000'
 }
 $content = ($values.GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key,$_.Value }) -join "`n"
 [System.IO.File]::WriteAllText($envFile,$content,[System.Text.UTF8Encoding]::new($false))

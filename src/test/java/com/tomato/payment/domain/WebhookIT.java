@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.tomato.PostgresTest;
 import com.tomato.common.*;
-import com.tomato.fulfillment.OrdersApi;
+import com.tomato.common.id.OrderId;
+import com.tomato.fulfillment.*;
 import com.tomato.fulfillment.domain.TestOrders;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
@@ -50,13 +52,10 @@ class WebhookIT extends PostgresTest {
     }
 
     byte[] event(String eventId, int amount) {
-        return Json.write(Json.map(
-                        "id",
+        return Json.write(new PaymentEvent(
                         eventId,
-                        "type",
                         "payment.succeeded",
-                        "data",
-                        Json.map("order_id", order, "amount", amount)))
+                        new PaymentEvent.Data(OrderId.of(order), BigDecimal.valueOf(amount))))
                 .getBytes(StandardCharsets.UTF_8);
     }
 
@@ -77,13 +76,21 @@ class WebhookIT extends PostgresTest {
         return payments.existsById(order);
     }
 
-    Object field(String name) {
-        return orders.view(order.toString()).get(name);
+    OrderView stored() {
+        return orders.view(order);
+    }
+
+    String paymentStatus() {
+        return stored().payment_status().name();
+    }
+
+    String refundStatus() {
+        return stored().refund_status().name();
     }
 
     @Test
     void simultaneousReplayPaysOnce() throws Exception {
-        long before = (long) field("version");
+        long before = stored().version();
         byte[] body = event(UUID.randomUUID().toString());
         String sig = signature(body);
         var pool = Executors.newFixedThreadPool(16);
@@ -110,10 +117,10 @@ class WebhookIT extends PostgresTest {
         }
         assertEquals(1, accepted.get());
         assertTrue(recorded());
-        assertEquals("SUCCEEDED", field("payment_status"));
-        assertEquals(before + 1, field("version"));
+        assertEquals("SUCCEEDED", paymentStatus());
+        assertEquals(before + 1, stored().version());
         pay();
-        assertEquals(before + 1, field("version"));
+        assertEquals(before + 1, stored().version());
     }
 
     @Test
@@ -124,9 +131,9 @@ class WebhookIT extends PostgresTest {
                 "AMOUNT_MISMATCH",
                 assertThrows(ApiException.class, () -> provider.receive(wrong, signature(wrong))).code);
         assertFalse(recorded());
-        assertEquals("PENDING", field("payment_status"));
+        assertEquals("PENDING", paymentStatus());
         provider.receive(right, signature(right));
-        assertEquals("SUCCEEDED", field("payment_status"));
+        assertEquals("SUCCEEDED", paymentStatus());
     }
 
     @Test
@@ -152,32 +159,47 @@ class WebhookIT extends PostgresTest {
     void anOrderOfARealCustomerIsPaidAndRefundedThroughTheMock() {
         order = testOrders.placed(false);
         pay();
-        assertEquals("SUCCEEDED", field("payment_status"));
+        assertEquals("SUCCEEDED", paymentStatus());
         testOrders.cancel(order);
-        assertEquals("PENDING", field("refund_status"));
+        assertEquals("PENDING", refundStatus());
         refundService.payPending();
-        assertEquals("SUCCEEDED", field("refund_status"));
+        assertEquals("SUCCEEDED", refundStatus());
     }
 
     @Test
     void cancellationBeforePaymentCreatesOnlyOneRefund() {
         testOrders.cancel(order);
-        assertEquals("NOT_REQUIRED", field("refund_status"));
+        assertEquals("NOT_REQUIRED", refundStatus());
         assertFalse(refunds.existsById(order));
         pay();
         pay();
-        assertEquals("CANCELLED", field("status"));
+        assertEquals(OrderStatus.CANCELLED, stored().status());
         assertTrue(refunds.existsById(order));
         refundService.payPending();
-        assertEquals(RefundStatus.SUCCEEDED, refunds.findById(order).orElseThrow().status);
-        assertEquals("SUCCEEDED", field("refund_status"));
+        assertEquals(
+                com.tomato.payment.domain.RefundStatus.SUCCEEDED,
+                refunds.findById(order).orElseThrow().status);
+        assertEquals("SUCCEEDED", refundStatus());
+    }
+
+    @Test
+    void aRefundThatFailsDoesNotHoldUpTheNextOne() {
+        var unknownOrder = payments.save(new Payment(UUID.randomUUID(), "evt-" + UUID.randomUUID(), 12500));
+        var failing = refunds.save(new Refund(unknownOrder));
+        pay();
+        testOrders.cancel(order);
+        assertEquals(List.of(failing.orderId, order), refunds.pendingOrders());
+        refundService.payPending();
+        assertEquals("SUCCEEDED", refundStatus());
+        assertEquals(List.of(failing.orderId), refunds.pendingOrders());
+        refunds.delete(failing);
     }
 
     @Test
     void severalWorkersPayARefundOnce() throws Exception {
         pay();
         testOrders.cancel(order);
-        long before = (long) field("version");
+        long before = stored().version();
         var pool = Executors.newFixedThreadPool(8);
         var gate = new CountDownLatch(1);
         var workers = new ArrayList<Future<?>>();
@@ -193,7 +215,7 @@ class WebhookIT extends PostgresTest {
         } finally {
             pool.shutdownNow();
         }
-        assertEquals("SUCCEEDED", field("refund_status"));
-        assertEquals(before + 1, field("version"));
+        assertEquals("SUCCEEDED", refundStatus());
+        assertEquals(before + 1, stored().version());
     }
 }

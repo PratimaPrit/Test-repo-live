@@ -1,7 +1,7 @@
 package com.tomato.common.security;
 
 import com.tomato.common.*;
-import com.tomato.common.web.ErrorHandler;
+import com.tomato.common.web.ErrorResponse;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
@@ -59,9 +59,9 @@ public class RequestFilter extends OncePerRequestFilter {
             if (req.getContentLengthLong() > MAX_BODY) throw tooLarge();
             chain.doFilter(req.getHeader("Transfer-Encoding") == null ? req : new LimitedBody(req), res);
         } catch (ApiException e) {
-            respond(res, e.status, ErrorHandler.body(e.code, e.getMessage(), e.field, requestId));
+            respond(res, e.status, ErrorResponse.of(e, requestId));
         } catch (DataAccessException e) {
-            respond(res, 503, ErrorHandler.body("SERVICE_UNAVAILABLE", "Temporary infrastructure outage.", requestId));
+            respond(res, 503, ErrorResponse.of("SERVICE_UNAVAILABLE", "Temporary infrastructure outage.", requestId));
         } finally {
             MDC.remove("request_id");
         }
@@ -74,8 +74,8 @@ public class RequestFilter extends OncePerRequestFilter {
         try {
             var jwt = tokens.verify(token);
             return new Actor(
-                    jwt.getSubject(),
-                    jwt.getClaimAsString("role"),
+                    UUID.fromString(jwt.getSubject()),
+                    Role.of(jwt.getClaimAsString("role")),
                     Boolean.TRUE.equals(jwt.getClaim("evaluation")),
                     token);
         } catch (Exception e) {
@@ -106,7 +106,9 @@ public class RequestFilter extends OncePerRequestFilter {
             category = "general";
             cap = 6000;
         }
-        String who = actor == null ? ClientAddress.resolve(req, trustedProxies) : actor.id();
+        String who = actor == null
+                ? ClientAddress.resolve(req, trustedProxies)
+                : actor.id().toString();
         Long count = redis.execute(
                 limit, List.of("rate:" + category + ":" + who + ":" + (System.currentTimeMillis() / 60000)));
         return count != null && count > cap;
@@ -129,7 +131,7 @@ public class RequestFilter extends OncePerRequestFilter {
         return new ApiException(413, "PAYLOAD_TOO_LARGE", "Request body exceeds 64 KiB.");
     }
 
-    private static void respond(HttpServletResponse res, int status, Map<String, Object> body) throws IOException {
+    private static void respond(HttpServletResponse res, int status, ErrorResponse body) throws IOException {
         if (res.isCommitted()) return;
         res.setStatus(status);
         res.setContentType("application/json");

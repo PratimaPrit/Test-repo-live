@@ -1,12 +1,11 @@
 package com.tomato.identity.web;
 
-import com.tomato.common.*;
-import com.tomato.identity.domain.AccountService;
+import com.tomato.common.Checks;
+import com.tomato.identity.domain.*;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import java.util.*;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,43 +20,33 @@ class AuthController {
     }
 
     @Operation(summary = "Register a customer")
-    @ApiResponse(
-            responseCode = "201",
-            description = "Registered and signed in",
-            content = @Content(schema = @Schema(implementation = ApiSchemas.Credentials.class)))
+    @ApiResponse(responseCode = "201", description = "Registered and signed in")
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    Map<String, Object> register(
-            @RequestBody @Schema(implementation = ApiSchemas.Register.class) Map<String, Object> body) {
+    Credentials register(@RequestBody NewCustomer body) {
         return accountService.register(body);
     }
 
     @Operation(summary = "Sign in")
-    @ApiResponse(
-            responseCode = "200",
-            description = "Signed in",
-            content = @Content(schema = @Schema(implementation = ApiSchemas.Credentials.class)))
+    @ApiResponse(responseCode = "200", description = "Signed in")
     @PostMapping("/login")
-    Map<String, Object> login(@RequestBody @Schema(implementation = ApiSchemas.Login.class) Map<String, Object> body) {
-        return accountService.login(Json.text(body, "email"), Json.text(body, "password"));
+    Credentials login(@RequestBody ApiSchemas.Login body) {
+        Checks.valid(body);
+        return accountService.login(body.email(), body.password());
     }
 
     @Operation(summary = "Exchange a refresh token; each works once")
-    @ApiResponse(
-            responseCode = "200",
-            description = "New tokens",
-            content = @Content(schema = @Schema(implementation = ApiSchemas.Credentials.class)))
+    @ApiResponse(responseCode = "200", description = "New tokens")
     @PostMapping("/refresh")
-    Map<String, Object> refresh(
-            @RequestBody @Schema(implementation = ApiSchemas.RefreshToken.class) Map<String, Object> body) {
-        return accountService.refresh(Json.text(body, "refresh_token"));
+    Credentials refresh(@RequestBody ApiSchemas.RefreshToken body) {
+        return accountService.refresh(Checks.valid(body).refresh_token());
     }
 
     @Operation(summary = "Revoke a refresh token")
     @ApiResponse(responseCode = "204", description = "Revoked", content = @Content)
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void logout(@RequestBody @Schema(implementation = ApiSchemas.RefreshToken.class) Map<String, Object> body) {
-        accountService.logout(Json.text(body, "refresh_token"));
+    void logout(@RequestBody ApiSchemas.RefreshToken body) {
+        accountService.logout(Checks.valid(body).refresh_token());
     }
 }

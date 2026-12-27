@@ -1,9 +1,11 @@
 package com.tomato.fulfillment.domain;
 
+import com.tomato.fulfillment.OrderStatus;
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.*;
 
 /** One line in the history of an order. */
 @Entity
@@ -11,7 +13,7 @@ import org.hibernate.annotations.Immutable;
 @Immutable
 class OrderEvent {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)

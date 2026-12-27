@@ -54,7 +54,7 @@ try {
   await until(async()=>events,items=>items.some(e=>e.type==='snapshot'));
   const ping=point=>request(`/api/riders/${rider.id}/location`,{method:'POST',token:rider.token,body:point});
   await ping({lat:12.9716,lng:77.5946});
-  await request(`/api/riders/${rider.id}/location`,{method:'POST',token:rider.token,body:{lat:12.9,lng:77.5,session_id:null},expected:400});
+  await request(`/api/riders/${rider.id}/location`,{method:'POST',token:rider.token,body:{lat:12.9,lng:77.5,session_id:5},expected:400});
   const offers=await until(()=>request(`/api/riders/${rider.id}/offers`,{token:rider.token}),o=>o.offers.some(f=>f.order_id===id));
   const offer=offers.offers.find(f=>f.order_id===id);
   const seen=events.length;

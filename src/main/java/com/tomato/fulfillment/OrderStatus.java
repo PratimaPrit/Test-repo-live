@@ -1,7 +1,7 @@
-package com.tomato.fulfillment.domain;
+package com.tomato.fulfillment;
 
 /** The statuses of an order and the moves between them. */
-enum OrderStatus {
+public enum OrderStatus {
     PLACED,
     ACCEPTED,
     READY,
@@ -9,7 +9,7 @@ enum OrderStatus {
     DELIVERED,
     CANCELLED;
 
-    boolean canMoveTo(OrderStatus next) {
+    public boolean canMoveTo(OrderStatus next) {
         return switch (this) {
             case PLACED -> next == ACCEPTED || next == CANCELLED;
             case ACCEPTED -> next == READY || next == CANCELLED;

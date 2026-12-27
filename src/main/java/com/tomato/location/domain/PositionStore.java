@@ -1,10 +1,13 @@
 package com.tomato.location.domain;
 
 import com.tomato.common.Json;
-import com.tomato.location.RiderLocations;
+import com.tomato.common.id.RiderId;
+import com.tomato.location.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 import org.springframework.data.geo.*;
+import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.connection.RedisGeoCommands.GeoSearchCommandArgs;
 import org.springframework.data.redis.core.*;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -60,42 +63,45 @@ class PositionStore {
         this.redis = redis;
     }
 
-    /** A rider found on the map. */
-    record Found(String riderId, double distanceKm, Map<String, String> position) {}
-
-    /** Stores a ping and returns its time, or 0 if a newer one exists. */
-    long store(
-            String riderId,
-            boolean evaluation,
-            double lat,
-            double lng,
-            String recordedAt,
-            String session,
-            int sequence) {
-        var keys = List.of(riderKey(riderId, evaluation), mapKey(evaluation), seenKey(evaluation));
-        return redis.execute(
+    /** Stores a ping and returns its time, or nothing if a newer one exists. */
+    Optional<Instant> store(UUID riderId, boolean evaluation, Ping ping) {
+        boolean ordered = ping.session_id() != null && !ping.session_id().isEmpty();
+        long seen = redis.execute(
                 STORE,
-                keys,
-                riderId,
-                Double.toString(lat),
-                Double.toString(lng),
+                List.of(riderKey(riderId, evaluation), mapKey(evaluation), seenKey(evaluation)),
+                riderId.toString(),
+                ping.lat().toString(),
+                ping.lng().toString(),
                 Boolean.toString(evaluation),
-                recordedAt,
-                session,
-                Integer.toString(sequence));
+                ping.recorded_at() == null
+                        ? ""
+                        : Long.toString(ping.recorded_at().toEpochMilli()),
+                ordered ? ping.session_id() : "",
+                Integer.toString(ordered && ping.sequence() != null ? ping.sequence() : 0));
+        return seen == 0 ? Optional.empty() : Optional.of(Instant.ofEpochMilli(seen));
     }
 
-    void announce(Map<String, Object> position) {
-        redis.convertAndSend(RiderLocations.CHANNEL, Json.write(position));
+    void announce(RiderMoved news) {
+        redis.convertAndSend(RiderLocations.CHANNEL, Json.write(news));
     }
 
-    Map<String, String> read(String riderId, boolean evaluation) {
-        return redis.<String, String>opsForHash().entries(riderKey(riderId, evaluation));
+    RiderPosition read(UUID riderId, boolean evaluation) {
+        return position(riderId, redis.<String, String>opsForHash().entries(riderKey(riderId, evaluation)));
+    }
+
+    private static RiderPosition position(UUID riderId, Map<String, String> stored) {
+        var id = RiderId.of(riderId);
+        if (stored.isEmpty()) return RiderPosition.unknown(id);
+        return RiderPosition.seen(
+                id,
+                Double.parseDouble(stored.get("lat")),
+                Double.parseDouble(stored.get("lng")),
+                Instant.ofEpochMilli(Long.parseLong(stored.get("seen"))));
     }
 
     /** Finds riders nearby, nearest first. */
     @SuppressWarnings("unchecked")
-    List<Found> near(double lat, double lng, double radiusKm, boolean evaluation) {
+    List<NearbyRider> near(double lat, double lng, double radiusKm, boolean evaluation) {
         var options = GeoSearchCommandArgs.newGeoSearchArgs()
                 .includeDistance()
                 .sortAscending()
@@ -112,30 +118,33 @@ class PositionStore {
             for (var hit : hits)
                 connection
                         .hashCommands()
-                        .hGetAll(
-                                riderKey(hit.getContent().getName(), evaluation).getBytes(StandardCharsets.UTF_8));
+                        .hGetAll(riderKey(riderId(hit), evaluation).getBytes(StandardCharsets.UTF_8));
             return null;
         });
-        var found = new ArrayList<Found>();
+        var found = new ArrayList<NearbyRider>();
         for (int i = 0; i < hits.size(); i++) {
             var hit = hits.get(i);
-            found.add(new Found(
-                    hit.getContent().getName(), hit.getDistance().getValue(), (Map<String, String>) positions.get(i)));
+            var position = position(riderId(hit), (Map<String, String>) positions.get(i));
+            found.add(new NearbyRider(position, hit.getDistance().getValue()));
         }
         return found;
     }
 
-    void removeSilentSince(long time) {
+    private static UUID riderId(GeoResult<RedisGeoCommands.GeoLocation<String>> hit) {
+        return UUID.fromString(hit.getContent().getName());
+    }
+
+    void removeSilentSince(Instant time) {
         for (boolean evaluation : List.of(false, true)) {
-            var silent = redis.opsForZSet().rangeByScore(seenKey(evaluation), 0, time);
+            var silent = redis.opsForZSet().rangeByScore(seenKey(evaluation), 0, time.toEpochMilli());
             if (silent == null || silent.isEmpty()) continue;
-            var arguments = new ArrayList<Object>(List.of(Long.toString(time)));
+            var arguments = new ArrayList<Object>(List.of(Long.toString(time.toEpochMilli())));
             arguments.addAll(silent);
             redis.execute(REMOVE_SILENT, List.of(mapKey(evaluation), seenKey(evaluation)), arguments.toArray());
         }
     }
 
-    private static String riderKey(String riderId, boolean evaluation) {
+    private static String riderKey(UUID riderId, boolean evaluation) {
         return "loc:" + scope(evaluation) + ":" + riderId;
     }
 

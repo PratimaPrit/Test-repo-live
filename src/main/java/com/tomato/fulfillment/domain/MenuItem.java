@@ -1,15 +1,16 @@
 package com.tomato.fulfillment.domain;
 
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.util.UUID;
-import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.*;
 
 @Entity
 @Table(name = "menu_items", schema = "fulfillment")
 @DynamicUpdate
 class MenuItem {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)

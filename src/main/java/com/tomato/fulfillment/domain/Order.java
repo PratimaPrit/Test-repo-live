@@ -1,9 +1,11 @@
 package com.tomato.fulfillment.domain;
 
-import com.tomato.common.Json;
+import com.tomato.common.security.OrderParties;
+import com.tomato.fulfillment.*;
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.*;
-import java.util.*;
+import java.util.UUID;
 import org.hibernate.annotations.*;
 import org.hibernate.type.SqlTypes;
 
@@ -15,7 +17,7 @@ class Order {
     private static final Duration PROMISE = Duration.ofMinutes(40);
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)
@@ -42,7 +44,7 @@ class Order {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(updatable = false, nullable = false)
-    Map<String, Object> cart;
+    Cart cart;
 
     double pickupLat;
     double pickupLng;
@@ -111,15 +113,7 @@ class Order {
     }
 
     /** Who may see the order. */
-    Map<String, Object> parties() {
-        return Json.map(
-                "customer_id",
-                customerId,
-                "restaurant_id",
-                restaurantId,
-                "rider_id",
-                riderId,
-                "evaluation",
-                evaluation);
+    OrderParties parties() {
+        return new OrderParties(customerId, restaurantId, riderId, evaluation);
     }
 }

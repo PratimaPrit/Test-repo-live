@@ -1,9 +1,10 @@
 package com.tomato.fulfillment.domain;
 
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.*;
 
 /** An order accepted by a rider. */
 @Entity
@@ -11,7 +12,7 @@ import org.hibernate.annotations.DynamicUpdate;
 @DynamicUpdate
 class Assignment {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)
@@ -42,8 +43,8 @@ class Assignment {
         this.assignedAt = offer.finishedAt;
     }
 
-    void finish(AssignmentStatus status, Instant now) {
-        this.status = status;
+    void deliver(Instant now) {
+        this.status = AssignmentStatus.DELIVERED;
         this.finishedAt = now;
     }
 }

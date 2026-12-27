@@ -1,7 +1,9 @@
 package com.tomato.fulfillment.domain;
 
+import com.tomato.fulfillment.OrderView;
 import jakarta.persistence.*;
-import java.util.*;
+import jakarta.persistence.Table;
+import java.util.UUID;
 import org.hibernate.annotations.*;
 import org.hibernate.type.SqlTypes;
 
@@ -28,11 +30,11 @@ class IdempotentRequest {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
-    Map<String, Object> response;
+    OrderView response;
 
     protected IdempotentRequest() {}
 
-    IdempotentRequest(Key key, String fingerprint, UUID orderId, Map<String, Object> response) {
+    IdempotentRequest(Key key, String fingerprint, UUID orderId, OrderView response) {
         this.customerId = key.customerId();
         this.key = key.key();
         this.fingerprint = fingerprint;
