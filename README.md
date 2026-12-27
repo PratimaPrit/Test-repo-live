@@ -83,10 +83,21 @@ The website needs no login: it creates its own test customer, restaurant and rid
 | Restaurant | `restaurant@tomato.demo` | `tomato-demo-2026` |
 | Rider | `rider@tomato.demo` | `tomato-demo-2026` |
 
-```bash
-curl -X POST https://friday-rush.up.railway.app/api/auth/login -H "Content-Type: application/json" \
-  -d '{"email":"customer@tomato.demo","password":"tomato-demo-2026"}'
-```
+1. Log in:
+
+   ```bash
+   curl -X POST https://friday-rush.up.railway.app/api/auth/login -H "Content-Type: application/json" \
+     -d '{"email":"customer@tomato.demo","password":"tomato-demo-2026"}'
+   ```
+
+2. Copy the `access_token` from the answer. It lasts 15 minutes.
+3. Call the backend with it, for example to list the customer's orders:
+
+   ```bash
+   curl https://friday-rush.up.railway.app/api/orders -H "Authorization: Bearer <access_token>"
+   ```
+
+In the browser, open the [API reference](https://friday-rush.up.railway.app/docs), click **Authorize** and paste the token there.
 
 The administrator can change real data, so that login isn't public. On your own computer, it's `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
 
