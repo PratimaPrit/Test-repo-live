@@ -158,7 +158,7 @@ Redis suggests who is near, and PostgreSQL decides who gets the order. Finding a
 | `src/main/java/com/tomato/common` | Tokens, IDs, errors, rate limits |
 | `src/main/resources/db/migration` | Database tables, one folder per module |
 | `frontend` | The website, in React |
-| `scripts` | Smoke test and load simulator |
+| `scripts` | Load simulator |
 
 Every module keeps its rules in `domain` and its endpoints in `web`. What other modules may use sits at the top of the package, and a test fails the build when somebody reaches deeper.
 
@@ -292,22 +292,21 @@ All settings live in `.env`. Run `docker compose up -d` after a change.
 
 ## Testing
 
-You need Java 21, Docker, Node 22.18 or newer, and Python 3.
+You need Java 21, Docker and Python 3.
 
 ```bash
 ./mvnw verify   # unit tests, and dispatch races on a real PostgreSQL
 ```
 
-These two run against a running system:
+The simulator runs against a running system:
 
 ```bash
-node scripts/live-smoke.mjs                                             # one order from start to finish
 python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # Friday evening
 ```
 
-The simulator fails if an order ever has two riders. Wait a minute between two smoke tests, because each one uses up the sign-in limit on purpose.
+It fails if an order ever has two riders.
 
-CI runs all of this on every push, against the same Docker setup.
+CI runs both on every push, against the same Docker setup.
 
 ## Deployment
 
