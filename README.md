@@ -15,7 +15,7 @@ Tomato gives each order to one rider, never gives a rider more than they can car
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
-[Live URLs](#live-urls) · [Quick start](#quick-start) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
+[Live URLs](#live-urls) · [Local setup](#local-setup) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
 
 ## Live URLs
 
@@ -29,6 +29,12 @@ In our load test, 100 riders delivered 300 orders in under 95 seconds on a lapto
 
 Put a path behind the backend address to call it, for example `POST https://friday-rush.up.railway.app/api/orders`. Most calls need a token, which you get with the [test logins](#test-logins).
 
+**Try it in the browser.** Open the [website](https://friday-rush.up.railway.app) and order something as **Customer**. Then accept it as **Restaurant** and deliver it as **Rider**, using the links at the top. The rider moves by itself while the site is open.
+
+| Customer | Restaurant |
+|---|---|
+| ![The menu with a filled cart](docs/images/order.png) | ![New orders waiting to be accepted](docs/images/restaurant.png) |
+
 ## Features
 
 - **Dispatch.** Offers each ready order to the nearest free rider, who has 30 seconds to accept before the next one is asked.
@@ -39,9 +45,9 @@ Put a path behind the backend address to call it, for example `POST https://frid
 - **AI support that can't make things up.** Claude or Gemini looks up the order and picks from sentences the program wrote from real data.
 - **Extras.** Two orders on one trip, surge-aware assignment, rate limits, and a website for customers, restaurants and riders.
 
-## Quick start
+## Local setup
 
-To look around without installing anything, open the [live site](https://friday-rush.up.railway.app). To run Tomato on your own computer, read on.
+This runs Tomato on your own computer. You don't need it to use the [live site](https://friday-rush.up.railway.app).
 
 You need [Docker](https://docs.docker.com/get-docker/) with Compose v2.
 
@@ -57,7 +63,7 @@ docker compose up --build -d --wait
 
 Tomato now runs at http://localhost:8080. [`/health`](http://localhost:8080/health) says `UP` when everything works, and [`/docs`](http://localhost:8080/docs) lists every endpoint.
 
-To order something in the browser, start the website too. It needs Node 22.18 or newer.
+For the website, you also need Node 22.18 or newer:
 
 ```bash
 cd frontend
@@ -65,11 +71,7 @@ npm ci && npm run build
 npm run preview -- --port 5173
 ```
 
-Open http://localhost:5173 and order something as **Customer**. Then accept it as **Restaurant** and deliver it as **Rider**, using the links at the top. The rider moves by itself while the site is open.
-
-| Customer | Restaurant |
-|---|---|
-| ![The menu with a filled cart](docs/images/order.png) | ![New orders waiting to be accepted](docs/images/restaurant.png) |
+Your own website is now at http://localhost:5173.
 
 Something doesn't work? See [Troubleshooting](docs/running.md#troubleshooting).
 
@@ -138,7 +140,7 @@ Send a token as `Authorization: Bearer <token>`. An order then goes through thes
 Tracking uses a WebSocket. Browsers can't send a token when they open one, so you trade it for a ticket first.
 
 1. `POST /api/tracking/tickets` with `{"order_id": "<id>"}`. The ticket works once, for 60 seconds.
-2. Open `wss://friday-rush.up.railway.app/ws/tracking?ticket=<ticket>`, or `ws://localhost:8080/ws/tracking?ticket=<ticket>` on your own computer.
+2. Open `wss://friday-rush.up.railway.app/ws/tracking?ticket=<ticket>`.
 3. Send `{"type": "subscribe", "order_id": "<id>"}`.
 4. Read the events:
 

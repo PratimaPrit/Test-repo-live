@@ -1,6 +1,6 @@
 # Running Tomato
 
-Settings, going live, and what to do when something doesn't work. To start Tomato for the first time, follow the [quick start](../README.md#quick-start).
+Settings, going live, and what to do when something doesn't work. To start Tomato for the first time, follow the [local setup](../README.md#local-setup).
 
 [Settings](#settings) · [Going live](#going-live) · [Running without Docker](#running-without-docker) · [Troubleshooting](#troubleshooting)
 
@@ -43,7 +43,7 @@ To grow, run several copies behind a load balancer, with the same PostgreSQL, Re
 
 ### Railway
 
-The [live site](https://friday-rush.up.railway.app) runs on [Railway](https://railway.com) as five services. Only `web` has a public address:
+The [live site](https://friday-rush.up.railway.app) runs on [Railway](https://railway.com) as five services. The website and the backend API share the public address of `web`, so anyone can call the API there, with or without the website:
 
 | Service | Built from | Volume |
 |---|---|---|
@@ -81,7 +81,7 @@ brew services start postgresql@17 && brew services start redis && brew services 
 export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" PATH="$(brew --prefix postgresql@17)/bin:$PATH"
 ```
 
-Create `.env` as in the [quick start](../README.md#quick-start), load it, and create the two users once. On macOS, leave out `sudo` and write `psql postgres` instead of `sudo -u postgres psql`.
+Create `.env` as in the [local setup](../README.md#local-setup), load it, and create the two users once. On macOS, leave out `sudo` and write `psql postgres` instead of `sudo -u postgres psql`.
 
 ```bash
 set -a; . ./.env; set +a

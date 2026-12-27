@@ -1,6 +1,6 @@
 # Architecture
 
-This document explains how Tomato is built and why. Read it before you change the code. To run Tomato, start with the [README](README.md#quick-start). To see it, open the [live site](https://friday-rush.up.railway.app) or its [API reference](https://friday-rush.up.railway.app/docs).
+This document explains how Tomato is built and why. Read it before you change the code. To run Tomato, start with the [README](README.md#local-setup). To see it, open the [live site](https://friday-rush.up.railway.app) or its [API reference](https://friday-rush.up.railway.app/docs).
 
 - [The problem](#the-problem)
 - [Bird's eye view](#birds-eye-view)
@@ -52,7 +52,7 @@ flowchart LR
 
 The dotted lines are helpers. Without TomTom, the ETA comes from our own formula. Without AI, support lists the plain facts.
 
-On the [live site](https://friday-rush.up.railway.app), a small web server stands in front. It hands out the website and passes API calls on, and nothing else can be reached from outside. [Running Tomato](docs/running.md#railway) shows the setup.
+On the [live site](https://friday-rush.up.railway.app), a small web server stands in front. It hands out the website and passes API calls on to the backend. Anyone can call the API there, with or without the website. Only the databases and RabbitMQ are closed to the outside. [Running Tomato](docs/running.md#railway) shows the setup.
 
 ## Code map
 
