@@ -35,27 +35,14 @@ jobs:
           python - <<'PY'
           import secrets
           from pathlib import Path
-          values = {name: secrets.token_hex(32) for name in ['POSTGRES_ADMIN_PASSWORD', 'IDENTITY_DB_PASSWORD', 'FULFILLMENT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'SUPPORT_DB_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'INTERNAL_JWT_SECRET']}
+          values = {name: secrets.token_hex(32) for name in ['POSTGRES_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET']}
           values.update(ENABLE_EVAL_HOOKS='true', EVAL_WEBHOOK_SECRET='whsec_aiopen_r2_test')
           Path('.env').write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
           PY
       - name: Start deployment
         run: docker compose up --build -d --wait --wait-timeout 180
-      - name: Wait for all APIs
-        run: |
-          python - <<'PY'
-          import time, urllib.request
-          for name in ['identity', 'fulfillment', 'payment', 'location', 'tracking', 'support']:
-              for attempt in range(90):
-                  try:
-                      with urllib.request.urlopen(f'http://localhost:8080/openapi/{name}.json', timeout=3) as response:
-                          assert response.status == 200
-                      break
-                  except Exception:
-                      time.sleep(2)
-              else:
-                  raise SystemExit(f'{name} did not become ready')
-          PY
+      - name: Wait for the API
+        run: curl --retry 60 --retry-delay 2 --retry-all-errors -fsS http://localhost:8080/health
       - name: API and WebSocket smoke checks
         run: CHECK_OFFLINE=true node scripts/live-smoke.mjs
       - name: 300 orders and 100 riders within two minutes

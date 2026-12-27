@@ -1,32 +1,58 @@
 name: tomato
 services:
-  gateway:
-    image: nginx:1.29.4-alpine
+  app:
+    build: .
+    restart: unless-stopped
     ports: ["${HTTP_PORT:-8080}:8080"]
-    volumes: ["./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro", "./deploy/swagger-initializer.js:/usr/share/nginx/html/swagger-ui/swagger-initializer.js:ro"]
-    depends_on: [identity, fulfillment, payment, location, tracking, support]
-    networks: [edge, private]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tomato
+      DATABASE_USER: tomato
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?missing from .env - see README.md}
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: tomato
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?missing from .env - see README.md}
+      JWT_SECRET: ${JWT_SECRET:?missing from .env - see README.md}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      TRUSTED_PROXY_ADDRESSES: ${TRUSTED_PROXY_ADDRESSES:-127.0.0.1}
+      LOCATION_PINGS_PER_MINUTE: ${LOCATION_PINGS_PER_MINUTE:-600}
+      TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}
+      TOMTOM_DAILY_CALLS: ${TOMTOM_DAILY_CALLS:-2000}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      EVAL_WEBHOOK_SECRET: ${EVAL_WEBHOOK_SECRET:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-100000}
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, rabbitmq: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+    networks: [public, private]
   postgres:
     image: postgres:17.7-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: tomato_admin
-      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?run scripts/bootstrap.ps1 first}
-      POSTGRES_DB: postgres
-      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      FULFILLMENT_DB_PASSWORD: ${FULFILLMENT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      SUPPORT_DB_PASSWORD: ${SUPPORT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/10-tomato.sh:ro
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing from .env - see README.md}
+      POSTGRES_DB: tomato
+    volumes: ["database:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tomato_admin -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
       interval: 5s
       timeout: 3s
       retries: 15
     networks: [private]
   redis:
     image: redis:8.4.0-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     volumes: ["redisdata:/data"]
     healthcheck:
@@ -37,9 +63,10 @@ services:
     networks: [private]
   rabbitmq:
     image: rabbitmq:4.2.2-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: tomato
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run scripts/bootstrap.ps1 first}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?missing from .env - see README.md}
     volumes: ["rabbitdata:/var/lib/rabbitmq"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
@@ -47,100 +74,11 @@ services:
       timeout: 5s
       retries: 15
     networks: [private]
-  identity:
-    build: { context: ., args: { MODULE: identity-service } }
-    environment: &application
-      TRUSTED_PROXY_ADDRESSES: gateway
-      LOCATION_PINGS_PER_MINUTE: ${LOCATION_PINGS_PER_MINUTE:-600}
-      JWT_SECRET: ${JWT_SECRET:?run scripts/bootstrap.ps1 first}
-      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?run scripts/bootstrap.ps1 first}
-      REDIS_URL: redis://redis:6379
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_USER: tomato
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?run scripts/bootstrap.ps1 first}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
-      IDENTITY_URL: http://identity:8081
-      FULFILLMENT_URL: http://fulfillment:8082
-      PAYMENT_URL: http://payment:8083
-      LOCATION_URL: http://location:8084
-      TRACKING_URL: http://tracking:8085
-      SUPPORT_URL: http://support:8086
-      EVAL_WEBHOOK_SECRET: ${EVAL_WEBHOOK_SECRET:-}
-      DATABASE_URL: jdbc:postgresql://postgres:5432/identity
-      DATABASE_USER: identity
-      DATABASE_PASSWORD: ${IDENTITY_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
-      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
-    networks: [private]
-  fulfillment:
-    build: { context: ., args: { MODULE: fulfillment-service } }
-    environment:
-      <<: *application
-      DATABASE_URL: jdbc:postgresql://postgres:5432/fulfillment
-      DATABASE_USER: fulfillment
-      DATABASE_PASSWORD: ${FULFILLMENT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      WORKER_MODE: "false"
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, rabbitmq: { condition: service_healthy } }
-    networks: [private]
-  dispatch-worker:
-    build: { context: ., args: { MODULE: fulfillment-service } }
-    environment:
-      <<: *application
-      DATABASE_URL: jdbc:postgresql://postgres:5432/fulfillment
-      DATABASE_USER: fulfillment
-      DATABASE_PASSWORD: ${FULFILLMENT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      WORKER_MODE: "true"
-      PORT: "8182"
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, rabbitmq: { condition: service_healthy }, fulfillment: { condition: service_started } }
-    networks: [private]
-  payment:
-    build: { context: ., args: { MODULE: payment-service } }
-    environment:
-      <<: *application
-      DATABASE_URL: jdbc:postgresql://postgres:5432/payment
-      DATABASE_USER: payment
-      DATABASE_PASSWORD: ${PAYMENT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
-      CASHFREE_ENV: ${CASHFREE_ENV:-sandbox}
-      CASHFREE_CLIENT_ID: ${CASHFREE_CLIENT_ID:-}
-      CASHFREE_CLIENT_SECRET: ${CASHFREE_CLIENT_SECRET:-}
-      CASHFREE_API_VERSION: ${CASHFREE_API_VERSION:-2025-01-01}
-      EVAL_ENABLED: ${ENABLE_EVAL_HOOKS:-false}
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, rabbitmq: { condition: service_healthy } }
-    networks: [private, egress]
-  location:
-    build: { context: ., args: { MODULE: location-service } }
-    environment: *application
-    depends_on: { redis: { condition: service_healthy } }
-    networks: [private]
-  tracking:
-    build: { context: ., args: { MODULE: tracking-service } }
-    environment: *application
-    depends_on: { redis: { condition: service_healthy }, rabbitmq: { condition: service_healthy } }
-    networks: [private]
-  support:
-    build: { context: ., args: { MODULE: support-service } }
-    environment:
-      <<: *application
-      DATABASE_URL: jdbc:postgresql://postgres:5432/support
-      DATABASE_USER: support
-      DATABASE_PASSWORD: ${SUPPORT_DB_PASSWORD:?run scripts/bootstrap.ps1 first}
-      AI_PROVIDER: ${AI_PROVIDER:-gemini}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
-      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-100000}
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
-    networks: [private, egress]
 networks:
-  edge: {}
+  public: {}
   private:
     internal: true
-  egress: {}
 volumes:
-  pgdata: {}
+  database: {}
   redisdata: {}
   rabbitdata: {}

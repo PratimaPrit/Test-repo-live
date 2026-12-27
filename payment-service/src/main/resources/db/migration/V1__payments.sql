@@ -1,8 +1,0 @@
-CREATE TABLE attempts(order_id uuid PRIMARY KEY, customer_id uuid NOT NULL, amount_paise bigint NOT NULL, provider_order_id text UNIQUE NOT NULL, environment text NOT NULL, session_id text, state text NOT NULL DEFAULT 'PENDING', created_at timestamptz NOT NULL DEFAULT now(), checked_at timestamptz);
-CREATE TABLE payments(order_id uuid PRIMARY KEY, provider_payment_id text UNIQUE NOT NULL, amount_paise bigint NOT NULL, evaluation boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE cancellations(order_id uuid PRIMARY KEY, evaluation boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE refunds(order_id uuid PRIMARY KEY REFERENCES payments(order_id), refund_id uuid UNIQUE NOT NULL, amount_paise bigint NOT NULL, evaluation boolean NOT NULL, status text NOT NULL DEFAULT 'PENDING', attempts integer NOT NULL DEFAULT 0, next_attempt_at timestamptz NOT NULL DEFAULT now(), lease_until timestamptz, provider_reference text, last_error text, updated_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE inbox(id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE outbox(id uuid PRIMARY KEY, event_type text NOT NULL, aggregate_id text NOT NULL, payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), published_at timestamptz);
-CREATE INDEX outbox_pending ON outbox(created_at) WHERE published_at IS NULL;
-CREATE TABLE webhook_jobs(id text PRIMARY KEY, payload jsonb NOT NULL, environment text NOT NULL, received_at timestamptz NOT NULL DEFAULT now(), processed_at timestamptz, next_attempt_at timestamptz NOT NULL DEFAULT now(), lease_until timestamptz, attempts integer NOT NULL DEFAULT 0, last_error text);

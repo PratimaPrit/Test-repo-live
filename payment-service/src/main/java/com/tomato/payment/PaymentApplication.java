@@ -1,7 +1,0 @@
-package com.tomato.payment;
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.scheduling.annotation.EnableScheduling;
-@SpringBootApplication(scanBasePackages={"com.tomato.common","com.tomato.payment"})
-@EnableScheduling
-public class PaymentApplication { public static void main(String[] args) { SpringApplication.run(PaymentApplication.class,args); } }

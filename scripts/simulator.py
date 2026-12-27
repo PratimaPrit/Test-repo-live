@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Concurrent synthetic delivery workload; actor setup is outside the workload clock.
-Travel is accelerated. Creation, payment, assignment and delivery share one deadline.
-"""
+"""Simulates many orders and riders at once."""
 import argparse
 import concurrent.futures
 import hashlib
 import hmac
 import json
+import math
 import random
 import threading
 import time
@@ -14,15 +13,32 @@ import http.client
 import urllib.parse
 import uuid
 
+METRES_PER_DEGREE = 111_320
+
+
+def step(position, target, metres):
+    """Moves a position towards a target without passing it, and returns it with the metres moved."""
+    metres_per_lng = METRES_PER_DEGREE * math.cos(math.radians(position['lat']))
+    distance = math.hypot((target['lat'] - position['lat']) * METRES_PER_DEGREE,
+                          (target['lng'] - position['lng']) * metres_per_lng)
+    if distance <= metres:
+        return dict(target), distance
+    share = metres / distance
+    return {key: position[key] + (target[key] - position[key]) * share for key in ('lat', 'lng')}, metres
+
 
 def is_replayed_location(method, path, body, status, data, uncertain_previous_attempt):
-    # Each simulated rider has one writer and a unique session. A stale response
-    # after an ambiguous transport failure means that writer's first ping landed.
     return (uncertain_previous_attempt and method == 'POST'
             and path.startswith('/api/riders/') and path.endswith('/location')
             and isinstance(body, dict) and bool(body.get('session_id'))
             and isinstance(body.get('sequence'), int) and status == 409
             and data.get('error', {}).get('code') == 'STALE_LOCATION')
+
+
+def is_repeated_status(method, path, status, data, uncertain_previous_attempt):
+    return (uncertain_previous_attempt and method == 'POST'
+            and path.startswith('/api/orders/') and path.endswith('/status') and status == 409
+            and data.get('error', {}).get('message', '').startswith('The order is already '))
 
 
 def validate_workload(data):
@@ -46,11 +62,12 @@ def main():
     parser.add_argument('--customers', type=int, default=200)
     parser.add_argument('--duration', type=float, default=120)
     parser.add_argument('--secret', default='whsec_aiopen_r2_test')
+    parser.add_argument('--speed', type=float, default=40, help='metres a second; faster than real riders, so that a run fits into two minutes')
     parser.add_argument('--lat', type=float, default=12.9716)
     parser.add_argument('--lng', type=float, default=77.5946)
     args = parser.parse_args()
-    if not all(1 <= n <= 1000 for n in (args.orders, args.riders, args.customers)) or args.duration <= 0:
-        parser.error('Counts must be 1..1000 and duration must be positive.')
+    if not all(1 <= n <= 1000 for n in (args.orders, args.riders, args.customers)) or min(args.duration, args.speed) <= 0:
+        parser.error('Counts must be 1..1000, and duration and speed must be positive.')
     if not (-85 <= args.lat <= 85 and -179 <= args.lng <= 179):
         parser.error('Choose finite coordinates within latitude +/-85 and longitude +/-179.')
     base = args.base.rstrip('/')
@@ -94,7 +111,7 @@ def main():
         raise SystemExit(f'Actor setup failed: HTTP {status} {actors}')
     riders, restaurants, customers = (actors[k] for k in ('riders', 'restaurants', 'customers'))
     stop, lock = threading.Event(), threading.Lock()
-    orders, delivered, errors = {}, set(), []
+    orders, delivered, errors, ridden = {}, set(), [], []
     start = time.monotonic()
     deadline = start + args.duration
 
@@ -108,6 +125,8 @@ def main():
             if status in expected:
                 return data
             if is_replayed_location(method, path, body, status, data, uncertain_previous_attempt):
+                return data
+            if is_repeated_status(method, path, status, data, uncertain_previous_attempt):
                 return data
             if status not in (429, 502, 503, 504, 599):
                 raise AssertionError(f'{method} {path}: HTTP {status} {data}')
@@ -150,18 +169,31 @@ def main():
 
     def move_rider(index, rider):
         rng = random.Random(10000 + index)
-        active, sequence, next_ping, next_audit = {}, 0, 0, 0
+        active, sequence, next_ping, next_audit, metres = {}, 0, 0, 0, 0
+        restaurant = {'lat': args.lat, 'lng': args.lng}
+
+        def nearby():
+            return {'lat': args.lat + rng.uniform(-.002, .002), 'lng': args.lng + rng.uniform(-.002, .002)}
+
+        def destination(oid):
+            with lock:
+                return orders[oid]['destination']
+
+        position, wander, moved_at = nearby(), nearby(), time.monotonic()
         try:
             while not stop.is_set() and remaining() > 0:
-                sequence += 1
-                point = {'lat': args.lat + rng.uniform(-.0005, .0005), 'lng': args.lng + rng.uniform(-.0005, .0005)}
-                if active:
-                    oid = next(iter(active))
-                    with lock:
-                        point = dict(orders[oid]['destination']) if active[oid] == 'PICKED_UP' else point
-                if time.monotonic() >= next_ping:
-                    checked('POST', f"/api/riders/{rider['id']}/location", {**point, 'session_id': 'sim-' + rider['id'], 'sequence': sequence}, rider['token'])
-                    next_ping = time.monotonic() + 5
+                waiting = [oid for oid, state in active.items() if state == 'READY']
+                delivering = next(iter(active)) if active and not waiting else None
+                target = restaurant if waiting else destination(delivering) if delivering else wander
+                now = time.monotonic()
+                position, moved = step(position, target, args.speed * (now - moved_at))
+                moved_at, metres = now, metres + moved
+                if position == wander:
+                    wander = nearby()
+                if active or now >= next_ping:
+                    sequence += 1
+                    checked('POST', f"/api/riders/{rider['id']}/location", {**position, 'session_id': 'sim-' + rider['id'], 'sequence': sequence}, rider['token'])
+                    next_ping = now + 5
                 if time.monotonic() >= next_audit:
                     workload = checked('GET', f"/api/riders/{rider['id']}/workload", token=rider['token'])
                     validate_workload(workload)
@@ -180,20 +212,23 @@ def main():
                             continue
                         raise AssertionError(f'Unexpected acceptance conflict: {result}')
                     active.setdefault(oid, 'READY')
-                for oid, state in list(active.items()):
-                    next_state = 'PICKED_UP' if state == 'READY' else 'DELIVERED'
-                    checked('POST', f'/api/orders/{oid}/status', {'status': next_state}, rider['token'])
-                    if next_state == 'DELIVERED':
-                        with lock:
-                            delivered.add(oid)
-                        del active[oid]
-                    else:
-                        active[oid] = next_state
-                stop.wait(min(1, remaining()))
+                if waiting and position == restaurant:
+                    for oid in [oid for oid, state in active.items() if state == 'READY']:
+                        checked('POST', f'/api/orders/{oid}/status', {'status': 'PICKED_UP'}, rider['token'])
+                        active[oid] = 'PICKED_UP'
+                elif delivering and position == target:
+                    checked('POST', f'/api/orders/{delivering}/status', {'status': 'DELIVERED'}, rider['token'])
+                    del active[delivering]
+                    with lock:
+                        delivered.add(delivering)
+                stop.wait(min(.5, remaining()))
         except Exception as error:
             if not stop.is_set():
                 with lock:
                     errors.append(str(error))
+        finally:
+            with lock:
+                ridden.append(metres)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.riders) as rider_pool:
         rider_jobs = [rider_pool.submit(move_rider, i, r) for i, r in enumerate(riders)]
@@ -216,7 +251,6 @@ def main():
         for job in rider_jobs:
             job.result()
 
-    # Audit after stopping the workload; this time is not counted as delivery time.
     def audit(item):
         oid, info = item
         code, data = request('GET', f'/api/orders/{oid}/assignment-audit', token=info['customer']['token'])
@@ -241,7 +275,7 @@ def main():
                 job.result()
             except Exception as error:
                 errors.append(str(error))
-    print(json.dumps({'requested': args.orders, 'created': len(orders), 'delivered': len(delivered), 'riders': args.riders, 'workload_seconds': round(elapsed, 2), 'deadline_seconds': args.duration, 'errors': errors}, indent=2))
+    print(json.dumps({'requested': args.orders, 'created': len(orders), 'delivered': len(delivered), 'riders': args.riders, 'kilometres_ridden': round(sum(ridden) / 1000, 1), 'workload_seconds': round(elapsed, 2), 'deadline_seconds': args.duration, 'errors': errors}, indent=2))
     if errors or len(delivered) != args.orders or elapsed > args.duration:
         raise SystemExit(2)
 
