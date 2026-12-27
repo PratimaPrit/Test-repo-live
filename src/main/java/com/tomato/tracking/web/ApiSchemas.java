@@ -1,17 +1,11 @@
 package com.tomato.tracking.web;
 
-import static io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED;
+import com.tomato.common.id.OrderId;
+import jakarta.validation.constraints.NotNull;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-import java.util.*;
-
-/** The JSON of this module, for the API docs. */
+/** The JSON of this module's requests. */
 final class ApiSchemas {
     private ApiSchemas() {}
 
-    record TicketRequest(@Schema(requiredMode = REQUIRED) UUID order_id) {}
-
-    record TrackingTicket(
-            @Schema(description = "Single use") String ticket,
-            @Schema(description = "Seconds", example = "60") int expires_in) {}
+    record TicketRequest(@NotNull OrderId order_id) {}
 }

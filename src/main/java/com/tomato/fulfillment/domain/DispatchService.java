@@ -1,9 +1,11 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
+import com.tomato.common.id.OfferId;
 import com.tomato.common.persistence.DatabaseClock;
-import com.tomato.common.security.Actor;
-import com.tomato.location.RiderLocations;
+import com.tomato.common.security.*;
+import com.tomato.fulfillment.OrderStatus;
+import com.tomato.location.*;
 import jakarta.persistence.EntityManager;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -61,8 +63,8 @@ public class DispatchService {
     }
 
     /** Offers the order to the first rider with room. */
-    boolean offer(UUID orderId, List<Map<String, Object>> candidates, double radius) {
-        return lock.locked(orderId, order -> {
+    boolean offer(UUID orderId, List<NearbyRider> candidates, double radius) {
+        return lock.lockedWithTrip(orderId, order -> {
             if (!order.awaitsRider() || offers.existsByOrderIdAndStatus(orderId, OfferStatus.PENDING)) return true;
             var now = Times.now();
             order.latestSearchAt = now;
@@ -77,44 +79,50 @@ public class DispatchService {
         });
     }
 
-    private boolean offerTo(Map<String, Object> candidate, Order order) {
+    private boolean offerTo(NearbyRider candidate, Order order) {
         var now = Times.now();
         UUID riderId = riderId(candidate);
-        if (!RiderLocations.isFresh(candidate)) return false;
-        if (offers.existsByOrderIdAndRiderIdAndStatusInAndFinishedAtAfter(
-                order.id, riderId, PASSED, now.minusSeconds(COOLDOWN_SECONDS))) return false;
+        if (!candidate.position().fresh()) return false;
         var rider = riders.lockFree(riderId, order.evaluation, order.restaurantId);
         if (rider.isEmpty()) return false;
 
         var route = new ArrayList<>(orders.routeOf(riderId));
         if (route.stream().anyMatch(stop -> !stop.is(OrderStatus.READY))) return false;
-        int position = RoutePlanner.insertion(route, order);
-        if (position < 0) return false;
-        route.add(position, order);
+        int place = RoutePlanner.insertion(route, order);
+        if (place < 0) return false;
+        route.add(place, order);
         long[] arrivals = RoutePlanner.arrivals(route);
-        long toPickup =
-                RoutePlanner.secondsToPickup((double) candidate.get("lat"), (double) candidate.get("lng"), order);
-        if (RoutePlanner.breaksCommitment(route, position, toPickup, arrivals)) return false;
+        var position = candidate.position();
+        long toPickup = RoutePlanner.secondsToPickup(position.lat(), position.lng(), order);
+        if (RoutePlanner.breaksCommitment(route, place, toPickup, arrivals)) return false;
 
         for (int i = 0; i < arrivals.length; i++) route.get(i).routePosition = i;
         rider.get().reserveSlot(order.restaurantId);
         offers.save(new Offer(order.id, riderId, DatabaseClock.now(entities)));
-        order.etaCommitment = now.plusSeconds(toPickup + arrivals[position]);
+        order.etaCommitment = now.plusSeconds(toPickup + arrivals[place]);
         return true;
     }
 
-    /** Sorts the riders, nearest first. */
-    private List<Map<String, Object>> rank(Order order, List<Map<String, Object>> candidates, double radius) {
-        if (candidates.size() < 2) return candidates;
+    /**
+     * Keeps the riders worth asking, nearest first. In a rush most riders nearby are full, so they are ruled out here
+     * with one query. Whoever is left is checked again under a lock.
+     */
+    private List<NearbyRider> rank(Order order, List<NearbyRider> candidates, double radius) {
+        if (candidates.isEmpty()) return candidates;
         var ids = candidates.stream().map(DispatchService::riderId).collect(Collectors.toSet());
         var loads = riders.free(ids, order.evaluation, order.restaurantId).stream()
                 .collect(Collectors.toMap(RiderRepository.Load::getId, RiderRepository.Load::getOrders));
+        var passed = offers.ridersWho(PASSED, order.id, Times.now().minusSeconds(COOLDOWN_SECONDS));
+        var open = candidates.stream()
+                .filter(candidate -> loads.containsKey(riderId(candidate)) && !passed.contains(riderId(candidate)))
+                .toList();
+        if (open.size() < 2) return open;
         long waiting = ordersWaitingAround(order, radius);
-        if (loads.isEmpty() || waiting <= loads.size()) return candidates;
+        if (waiting <= loads.size()) return open;
         double weight = 2 * Math.min(4, (double) waiting / loads.size());
-        return candidates.stream()
-                .sorted(Comparator.comparingDouble(candidate ->
-                        (double) candidate.get("distance_km") + weight * loads.getOrDefault(riderId(candidate), 0)))
+        return open.stream()
+                .sorted(Comparator.comparingDouble(
+                        candidate -> candidate.distanceKm() + weight * loads.get(riderId(candidate))))
                 .toList();
     }
 
@@ -129,14 +137,12 @@ public class DispatchService {
     }
 
     /** Gives the order to the rider who accepts. */
-    public Map<String, Object> accept(String riderId, String offerId, Actor actor) {
-        actor.require("rider");
-        actor.self(riderId);
-        UUID rider = Json.id(riderId);
-        UUID offer = Json.id(offerId);
+    public Acceptance accept(UUID rider, UUID offer, Actor actor) {
+        actor.require(Role.RIDER);
+        actor.self(rider);
         UUID orderId = offers.orderOf(offer, rider).orElseThrow(ApiException::notFound);
         var location = locations.of(rider, actor.evaluation());
-        return lock.locked(
+        return lock.lockedWithTrip(
                 orderId,
                 order -> accept(
                         order,
@@ -145,11 +151,10 @@ public class DispatchService {
                         location));
     }
 
-    private Map<String, Object> accept(Order order, Offer offer, Rider rider, Map<String, Object> location) {
-        if (offer.status == OfferStatus.ACCEPTED) return acceptance(offer);
+    private Acceptance accept(Order order, Offer offer, Rider rider, RiderPosition location) {
+        if (offer.status == OfferStatus.ACCEPTED) return Acceptance.of(offer);
         ApiException.require(offer.status == OfferStatus.PENDING, 409, "OFFER_EXPIRED", "Offer is no longer active.");
-        ApiException.require(
-                RiderLocations.isFresh(location), 409, "RIDER_OFFLINE", "Send a fresh location before accepting.");
+        ApiException.require(location.fresh(), 409, "RIDER_OFFLINE", "Send a fresh location before accepting.");
         ApiException.require(
                 order.awaitsRider() && !rider.routeStarted,
                 409,
@@ -166,26 +171,21 @@ public class DispatchService {
         assignments.save(new Assignment(offer));
         order.riderId = rider.id;
         journal.changed(order, rider.id.toString(), "ASSIGNED");
-        return acceptance(offer);
+        return Acceptance.of(offer);
     }
 
-    public Map<String, Object> reject(String riderId, String offerId, Actor actor) {
-        actor.require("rider");
-        actor.self(riderId);
-        UUID offer = Json.id(offerId);
-        return lock.locked(offers.orderOf(offer, Json.id(riderId)).orElseThrow(ApiException::notFound), order -> {
+    public Rejection reject(UUID rider, UUID offer, Actor actor) {
+        actor.require(Role.RIDER);
+        actor.self(rider);
+        return lock.lockedWithTrip(offers.orderOf(offer, rider).orElseThrow(ApiException::notFound), order -> {
             slots.finishOffer(offer, OfferStatus.REJECTED);
-            return Json.map(
-                    "offer_id",
-                    offer,
-                    "status",
-                    offers.findById(offer).orElseThrow().status.name());
+            return new Rejection(OfferId.of(offer), offers.findById(offer).orElseThrow().status);
         });
     }
 
     /** Closes an offer whose time is up. */
     void expire(UUID offerId) {
-        lock.locked(offers.orderOf(offerId).orElseThrow(ApiException::notFound), order -> {
+        lock.lockedWithTrip(offers.orderOf(offerId).orElseThrow(ApiException::notFound), order -> {
             if (!offers.isOpen(offerId)) slots.finishOffer(offerId, OfferStatus.EXPIRED);
             return null;
         });
@@ -200,21 +200,7 @@ public class DispatchService {
         });
     }
 
-    private static UUID riderId(Map<String, Object> candidate) {
-        return UUID.fromString((String) candidate.get("rider_id"));
-    }
-
-    private static Map<String, Object> acceptance(Offer offer) {
-        return Json.map(
-                "offer_id",
-                offer.id,
-                "order_id",
-                offer.orderId,
-                "rider_id",
-                offer.riderId,
-                "assignment_status",
-                "ACCEPTED",
-                "assigned_at",
-                offer.finishedAt);
+    private static UUID riderId(NearbyRider candidate) {
+        return candidate.position().rider_id().uuid();
     }
 }

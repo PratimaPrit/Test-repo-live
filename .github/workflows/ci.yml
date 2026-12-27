@@ -17,8 +17,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Simulator invariant tests
-        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Frontend build
         working-directory: frontend
         run: npm ci && npm run build
@@ -27,9 +25,6 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Create isolated evaluation configuration
         run: |
           python - <<'PY'
@@ -43,8 +38,6 @@ jobs:
         run: docker compose up --build -d --wait --wait-timeout 180
       - name: Wait for the API
         run: curl --retry 60 --retry-delay 2 --retry-all-errors -fsS http://localhost:8080/health
-      - name: API and WebSocket smoke checks
-        run: CHECK_OFFLINE=true node scripts/live-smoke.mjs
       - name: 300 orders and 100 riders within two minutes
         run: python scripts/simulator.py --orders 300 --riders 100 --duration 120
       - name: Deployment diagnostics

@@ -1,6 +1,6 @@
 package com.tomato.fulfillment.domain;
 
-import com.tomato.common.*;
+import com.tomato.common.Times;
 import com.tomato.fulfillment.OrdersApi;
 import java.time.Duration;
 import org.springframework.stereotype.Component;
@@ -22,13 +22,12 @@ class OrderJournal {
         order.version++;
         order.updatedAt = Times.now();
         events.save(new OrderEvent(order, actorId, reason));
-        outbox.save(new OutboxMessage(
-                OrdersApi.ORDER_CHANGED, order.id, Json.map("order_id", order.id, "version", order.version)));
+        outbox.save(new OutboxMessage(OrdersApi.ORDER_CHANGED, order.id));
     }
 
     /** Sends the order to the dispatch worker. */
     void queueDispatch(Order order) {
         order.nextDispatchAt = Times.now().plus(DISPATCH_RETRY);
-        outbox.save(new OutboxMessage(DISPATCH, order.id, Json.map("order_id", order.id)));
+        outbox.save(new OutboxMessage(DISPATCH, order.id));
     }
 }

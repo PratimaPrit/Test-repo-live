@@ -1,7 +1,7 @@
 package com.tomato.tracking.web;
 
 import com.tomato.common.*;
-import com.tomato.common.web.ErrorHandler;
+import com.tomato.common.web.ErrorResponse;
 import com.tomato.tracking.domain.TrackingTicketService;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -39,9 +39,9 @@ class TicketHandshake implements HandshakeInterceptor {
         } catch (ApiException e) {
             response.setStatusCode(HttpStatus.valueOf(e.status));
             response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-            var requestId =
+            var requestId = (String)
                     ((ServletServerHttpRequest) request).getServletRequest().getAttribute("request_id");
-            var error = ErrorHandler.body(e.code, e.getMessage(), Json.str(requestId));
+            var error = ErrorResponse.of(e, requestId);
             response.getBody().write(Json.write(error).getBytes(StandardCharsets.UTF_8));
             return false;
         }

@@ -1,9 +1,10 @@
 package com.tomato.payment.domain;
 
 import com.tomato.common.*;
+import com.tomato.common.id.RefundId;
 import com.tomato.common.security.Actor;
 import com.tomato.fulfillment.OrdersApi;
-import java.util.*;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +29,7 @@ public class PaymentService {
     public boolean apply(String eventId, UUID orderId, long amountPaise) {
         var order = orders.hold(orderId);
         ApiException.require(
-                amountPaise == Money.paise(order.get("total")),
+                amountPaise == Money.paise(order.total(), "total"),
                 422,
                 "AMOUNT_MISMATCH",
                 "Payment amount does not match the order.");
@@ -41,33 +42,16 @@ public class PaymentService {
 
     /** What was paid and refunded for an order. */
     @Transactional(readOnly = true)
-    public Map<String, Object> status(String orderId, Actor reader) {
+    public PaymentReport status(UUID orderId, Actor reader) {
         var order = orders.view(orderId);
-        reader.order(order);
-        UUID id = Json.id(orderId);
-        var paid = payments.findById(id).stream()
-                .map(payment -> Json.map(
-                        "amount",
-                        Money.rupees(payment.amountPaise),
-                        "currency",
-                        "INR",
-                        "created_at",
-                        payment.createdAt))
+        reader.order(order.parties());
+        var paid = payments.findById(orderId).stream()
+                .map(payment -> new PaymentReport.Paid(Money.rupees(payment.amountPaise), "INR", payment.createdAt))
                 .toList();
-        var returned = refunds.findById(id).stream()
-                .map(refund -> Json.map(
-                        "refund_id", refund.refundId, "status", refund.status.name(), "updated_at", refund.updatedAt))
+        var returned = refunds.findById(orderId).stream()
+                .map(refund ->
+                        new PaymentReport.Refunded(RefundId.of(refund.refundId), refund.status, refund.updatedAt))
                 .toList();
-        return Json.map(
-                "order_id",
-                orderId,
-                "payment_status",
-                order.get("payment_status"),
-                "refund_status",
-                order.get("refund_status"),
-                "payments",
-                paid,
-                "refunds",
-                returned);
+        return new PaymentReport(order.id(), order.payment_status(), order.refund_status(), paid, returned);
     }
 }

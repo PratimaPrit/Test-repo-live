@@ -2,19 +2,23 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 
 function currentRoute() {
-  return location.hash.replace(/^#\/?/, '').split('/');
+  return location.pathname.slice(1).split('/');
+}
+
+/** Opens a page of the site without loading it again. */
+export function navigate(path) {
+  history.pushState(null, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.scrollTo(0, 0);
 }
 
 /** The page in the address bar, as its parts. */
 export function useRoute() {
   const [route, setRoute] = useState(currentRoute);
   useEffect(() => {
-    function changed() {
-      setRoute(currentRoute());
-      window.scrollTo(0, 0);
-    }
-    window.addEventListener('hashchange', changed);
-    return () => window.removeEventListener('hashchange', changed);
+    const changed = () => setRoute(currentRoute());
+    window.addEventListener('popstate', changed);
+    return () => window.removeEventListener('popstate', changed);
   }, []);
   return route;
 }

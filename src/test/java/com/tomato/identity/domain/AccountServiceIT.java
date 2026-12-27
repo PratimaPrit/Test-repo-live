@@ -4,7 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.tomato.PostgresTest;
 import com.tomato.common.*;
-import com.tomato.common.security.Tokens;
+import com.tomato.common.security.*;
+import com.tomato.common.security.Role;
 import com.tomato.fulfillment.domain.TestOrders;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -39,72 +40,58 @@ class AccountServiceIT extends PostgresTest {
     @Autowired
     TestOrders orders;
 
-    Map<String, Object> restaurant(double lat) {
-        return Json.map(
-                "role",
-                "restaurant",
-                "email",
-                UUID.randomUUID() + "@test.example",
-                "password",
-                "a-long-test-password",
-                "lat",
-                lat,
-                "lng",
-                77.5);
+    static final String PASSWORD = "a-long-test-password";
+
+    static String email() {
+        return UUID.randomUUID() + "@test.example";
+    }
+
+    static NewActor restaurant(Double lat) {
+        return new NewActor(Role.RESTAURANT, email(), PASSWORD, null, null, lat, 77.5);
+    }
+
+    static NewCustomer customer(String password) {
+        return new NewCustomer(email(), password, null, null);
     }
 
     @Test
     void aNewRestaurantCanSignInAndTakeOrders() {
         var body = restaurant(12.9);
-        UUID id = (UUID) accountService.createActor(body).get("id");
-        assertEquals(
-                id,
-                accountService
-                        .login((String) body.get("email"), (String) body.get("password"))
-                        .get("id"));
-        assertTrue(orders.hasRestaurant(id));
+        var id = accountService.createActor(body).id();
+        assertEquals(id, accountService.login(body.email(), body.password()).id());
+        assertTrue(orders.hasRestaurant(id.uuid()));
         assertThrows(DataIntegrityViolationException.class, () -> accountService.createActor(body));
     }
 
     @Test
     void noAccountIsLeftWhenTheRestaurantIsRefused() {
-        var body = restaurant(89);
-        assertEquals("lat", assertThrows(ApiException.class, () -> accountService.createActor(body)).field);
-        assertTrue(accounts.findByEmail(Json.str(body.get("email"))).isEmpty());
+        for (Double lat : Arrays.asList(89d, null)) {
+            var body = restaurant(lat);
+            assertEquals("lat", assertThrows(ApiException.class, () -> accountService.createActor(body)).field);
+            assertTrue(accounts.findByEmail(body.email()).isEmpty());
+        }
     }
 
     @Test
     void passwordsOfAccentedLettersMayBeShorterOnly() {
-        var body = Json.map("email", UUID.randomUUID() + "@test.example", "password", "é".repeat(37));
-        assertEquals("INVALID_PASSWORD", assertThrows(ApiException.class, () -> accountService.register(body)).code);
-        body.put("password", "é".repeat(36));
-        assertNotNull(accountService.register(body).get("access_token"));
+        assertEquals(
+                "INVALID_PASSWORD",
+                assertThrows(ApiException.class, () -> accountService.register(customer("é".repeat(37)))).code);
+        assertNotNull(accountService.register(customer("é".repeat(36))).access_token());
     }
 
     @Test
     void riderCapacityHasLimits() {
-        assertEquals(
-                "capacity",
-                assertThrows(
-                                ApiException.class,
-                                () -> accountService.createActor(Json.map(
-                                        "role",
-                                        "rider",
-                                        "email",
-                                        UUID.randomUUID() + "@test.example",
-                                        "password",
-                                        "a-long-test-password",
-                                        "capacity",
-                                        0)))
-                        .field);
+        var rider = new NewActor(Role.RIDER, email(), PASSWORD, null, 0, null, null);
+        assertEquals("capacity", assertThrows(ApiException.class, () -> accountService.createActor(rider)).field);
     }
 
     @Test
     void refreshTokensWorkOnceAndAnEmailHasOneAccount() {
-        var body = Json.map("email", UUID.randomUUID() + "@test.example", "password", "a-long-test-password");
+        var body = customer(PASSWORD);
         var first = accountService.register(body);
-        String token = (String) first.get("refresh_token");
-        assertEquals(first.get("id"), accountService.refresh(token).get("id"));
+        String token = first.refresh_token();
+        assertEquals(first.id(), accountService.refresh(token).id());
         assertEquals(
                 "INVALID_REFRESH_TOKEN", assertThrows(ApiException.class, () -> accountService.refresh(token)).code);
         assertThrows(DataIntegrityViolationException.class, () -> accountService.register(body));

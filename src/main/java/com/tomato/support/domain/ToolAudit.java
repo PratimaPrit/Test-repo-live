@@ -2,9 +2,10 @@ package com.tomato.support.domain;
 
 import com.tomato.common.Times;
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.*;
 
 /** A lookup made by support. */
 @Entity
@@ -12,7 +13,7 @@ import org.hibernate.annotations.Immutable;
 @Immutable
 class ToolAudit {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)

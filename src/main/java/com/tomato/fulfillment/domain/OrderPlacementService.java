@@ -2,9 +2,9 @@ package com.tomato.fulfillment.domain;
 
 import com.tomato.common.*;
 import com.tomato.common.persistence.AdvisoryLock;
-import com.tomato.common.security.Actor;
+import com.tomato.common.security.*;
+import com.tomato.fulfillment.OrderView;
 import jakarta.persistence.EntityManager;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
@@ -38,18 +38,19 @@ public class OrderPlacementService {
         this.entities = entities;
     }
 
-    public record Placed(Map<String, Object> order, boolean replay) {}
+    public record Placed(OrderView order, boolean replay) {}
 
     @Transactional
-    public Placed place(Actor customer, String idempotencyKey, Map<String, Object> body) {
-        customer.require("customer");
+    public Placed place(Actor customer, String idempotencyKey, CreateOrder request) {
+        customer.require(Role.CUSTOMER);
         ApiException.require(
                 !idempotencyKey.isBlank() && idempotencyKey.length() <= 128,
                 400,
                 "IDEMPOTENCY_KEY_REQUIRED",
                 "Idempotency-Key must contain 1 to 128 characters.");
-        var key = new IdempotentRequest.Key(Json.id(customer.id()), idempotencyKey);
-        String fingerprint = fingerprint(body);
+        Checks.valid(request);
+        var key = new IdempotentRequest.Key(customer.id(), idempotencyKey);
+        String fingerprint = fingerprint(request);
         AdvisoryLock.hold(entities, KEY_SCOPE, customer.id() + ":" + idempotencyKey);
         var earlier = requests.findById(key);
         if (earlier.isPresent()) {
@@ -60,114 +61,92 @@ public class OrderPlacementService {
                     "Key was used with different content.");
             return new Placed(earlier.get().response, true);
         }
-        var order = orders.save(newOrder(customer, body));
-        journal.changed(order, customer.id(), "CREATED");
+        var order = orders.save(newOrder(customer, request));
+        journal.changed(order, customer.id().toString(), "CREATED");
         var view = OrderMapper.toView(order);
         entities.persist(new IdempotentRequest(key, fingerprint, order.id, view));
         return new Placed(view, false);
     }
 
-    private Order newOrder(Actor customer, Map<String, Object> body) {
-        var restaurant = restaurants
-                .findById(UUID.fromString(Json.id(body, "restaurant_id")))
-                .orElseThrow(ApiException::notFound);
+    private Order newOrder(Actor customer, CreateOrder request) {
+        var restaurant = restaurants.findById(request.restaurant_id().uuid()).orElseThrow(ApiException::notFound);
         ApiException.require(
                 customer.evaluation() == restaurant.evaluation,
                 403,
                 "SCOPE_MISMATCH",
                 "Restaurant belongs to another environment.");
-        var location = Json.object(body, "delivery_location");
-        var order = new Order(Json.id(customer.id()), restaurant, Times.now());
-        order.deliveryLat = Json.number(location, "lat", -90, 90);
-        order.deliveryLng = Json.number(location, "lng", -180, 180);
-        if (!order.evaluation) Json.text(body, "delivery_address");
-        order.deliveryAddress = Json.nullableText(body, "delivery_address", 500);
-        order.notes = Json.nullableText(body, "notes", 500);
-        fillCart(order, body);
+        String address = request.delivery_address();
+        if (!restaurant.evaluation && (address == null || address.isBlank()))
+            throw ApiException.invalid("delivery_address", "INVALID_INPUT", "delivery_address is required.");
+        var order = new Order(customer.id(), restaurant, Times.now());
+        order.deliveryLat = request.delivery_location().lat();
+        order.deliveryLng = request.delivery_location().lng();
+        order.deliveryAddress = address;
+        order.notes = request.notes();
+        fillCart(order, request);
         return order;
     }
 
     /** Works out the items and the total. */
-    private void fillCart(Order order, Map<String, Object> body) {
-        var items = new ArrayList<Map<String, Object>>();
-        boolean unpriced = false;
-        long total = 0;
-        if (body.get("items") instanceof List<?> requested) {
+    private void fillCart(Order order, CreateOrder request) {
+        var lines = new ArrayList<Cart.Line>();
+        long total;
+        if (request.items() == null) {
+            ApiException.require(order.evaluation, 400, "INVALID_CART", "Live orders require catalog items.");
+            total = Money.paise(request.total(), "total");
+        } else {
             ApiException.require(
-                    !requested.isEmpty() && requested.size() <= 50,
+                    !request.items().isEmpty() && request.items().size() <= 50,
                     400,
                     "INVALID_CART",
                     "Cart must have 1 to 50 items.");
-            for (Object entry : requested) {
-                if (!(entry instanceof Map<?, ?>))
-                    throw ApiException.invalid("items", "INVALID_CART", "Every entry in items must be an object.");
-                var item = Json.object(entry);
-                int quantity = Json.integer(item, item.containsKey("qty") ? "qty" : "quantity", 1, 1, 20);
-                if (order.evaluation && item.get("menu_item_id") == null) {
-                    Long price = item.get("price") == null ? null : Money.paise(item, "price");
-                    if (price == null) unpriced = true;
-                    else total = Math.addExact(total, price * quantity);
-                    Json.text(item, "name");
-                    items.add(line(null, Json.optionalText(item, "name", "", 200), quantity, price));
-                    continue;
-                }
-                String id = Json.id(item, "menu_item_id");
-                var menuItem = menuItems
-                        .findByIdAndRestaurantId(UUID.fromString(id), order.restaurantId)
-                        .filter(found -> found.available)
-                        .orElseThrow(ApiException::notFound);
-                total = Math.addExact(total, menuItem.pricePaise * quantity);
-                items.add(line(id, menuItem.name, quantity, menuItem.pricePaise));
-            }
-            if (unpriced) total = Money.paise(body, "total");
-            else if (body.containsKey("total"))
-                ApiException.require(
-                        order.evaluation && Money.paise(body, "total") == total,
-                        400,
-                        "TOTAL_MISMATCH",
-                        "Total must match the prices of the items.");
-        } else {
-            ApiException.require(order.evaluation, 400, "INVALID_CART", "Live orders require catalog items.");
-            total = Money.paise(body, "total");
+            for (var item : request.items()) lines.add(line(order, item));
+            total = total(order, lines, request);
         }
         ApiException.require(
                 total > 0 && total <= HIGHEST_TOTAL, 400, "INVALID_AMOUNT", "Cart total is outside the allowed range.");
         order.totalPaise = total;
-        order.cart = Json.map("items", items);
+        order.cart = new Cart(lines);
     }
 
-    private static Map<String, Object> line(String menuItemId, String name, int quantity, Long pricePaise) {
-        return Json.map(
-                "menu_item_id",
-                menuItemId,
-                "name",
-                name,
-                "quantity",
-                quantity,
-                "unit_price",
-                pricePaise == null ? null : Money.rupees(pricePaise));
+    /** Takes the price from the menu. Only test orders may bring their own items. */
+    private Cart.Line line(Order order, CartItem item) {
+        if (order.evaluation && item.menu_item_id() == null) {
+            var price = item.price() == null ? null : Money.rupees(Money.paise(item.price(), "price"));
+            if (item.name() == null || item.name().isBlank())
+                throw ApiException.invalid("name", "INVALID_INPUT", "name is required.");
+            return new Cart.Line(null, item.name(), item.quantity(), price);
+        }
+        if (item.menu_item_id() == null)
+            throw ApiException.invalid("menu_item_id", "INVALID_INPUT", "menu_item_id is required.");
+        return menuItems
+                .findByIdAndRestaurantId(item.menu_item_id().uuid(), order.restaurantId)
+                .filter(found -> found.available)
+                .map(found -> Cart.Line.of(found, item.quantity()))
+                .orElseThrow(ApiException::notFound);
+    }
+
+    private static long total(Order order, List<Cart.Line> lines, CreateOrder request) {
+        if (lines.stream().anyMatch(line -> line.unit_price() == null)) return Money.paise(request.total(), "total");
+        long total = lines.stream()
+                .mapToLong(line -> Money.paise(line.unit_price(), "price") * line.quantity())
+                .sum();
+        if (request.total() != null)
+            ApiException.require(
+                    order.evaluation && Money.paise(request.total(), "total") == total,
+                    400,
+                    "TOTAL_MISMATCH",
+                    "Total must match the prices of the items.");
+        return total;
     }
 
     /** Makes a hash of the request. */
-    private static String fingerprint(Map<String, Object> body) {
+    private static String fingerprint(CreateOrder request) {
         try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256")
-                            .digest(Json.write(canonical(body)).getBytes(StandardCharsets.UTF_8)));
+            byte[] content = Json.write(request.canonical()).getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    private static Object canonical(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            var sorted = new TreeMap<String, Object>();
-            map.forEach((key, entry) -> sorted.put(key.toString(), canonical(entry)));
-            return sorted;
-        }
-        if (value instanceof List<?> list)
-            return list.stream().map(OrderPlacementService::canonical).toList();
-        if (value instanceof Number number) return new BigDecimal(number.toString()).stripTrailingZeros();
-        return value;
     }
 }

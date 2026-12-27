@@ -1,7 +1,8 @@
 package com.tomato.identity.domain;
 
 import com.tomato.common.*;
-import com.tomato.common.security.Tokens;
+import com.tomato.common.id.AccountId;
+import com.tomato.common.security.*;
 import com.tomato.fulfillment.OrdersApi;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -13,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AccountService {
     private static final int ACCESS_TOKEN_SECONDS = 900;
-    private static final Set<String> CREATED_BY_ADMIN = Set.of("restaurant", "rider");
+    private static final Set<Role> CREATED_BY_ADMIN = Set.of(Role.RESTAURANT, Role.RIDER);
     private final AccountRepository accounts;
     private final RefreshSessionRepository sessions;
     private final PasswordEncoder passwords;
@@ -34,14 +35,16 @@ public class AccountService {
     }
 
     @Transactional
-    public Map<String, Object> register(Map<String, Object> body) {
-        if (body.containsKey("role") && !"customer".equals(body.get("role")))
+    public Credentials register(NewCustomer customer) {
+        if (customer.role() != null && customer.role() != Role.CUSTOMER)
             throw new ApiException(403, "FORBIDDEN", "Only customers may self-register.");
-        return credentials(accounts.saveAndFlush(newAccount(body, Role.CUSTOMER)));
+        Checks.valid(customer);
+        return credentials(accounts.saveAndFlush(
+                newAccount(Role.CUSTOMER, customer.email(), customer.password(), customer.phone())));
     }
 
     @Transactional
-    public Map<String, Object> login(String email, String password) {
+    public Credentials login(String email, String password) {
         return accounts.findByEmail(normalized(email))
                 .filter(account -> passwords.matches(password, account.passwordHash))
                 .map(this::credentials)
@@ -50,7 +53,7 @@ public class AccountService {
 
     /** Swaps a refresh token for new tokens. */
     @Transactional
-    public Map<String, Object> refresh(String refreshToken) {
+    public Credentials refresh(String refreshToken) {
         var session = sessions.findLockedByTokenHashAndRevokedFalseAndExpiresAtAfter(hash(refreshToken), Times.now())
                 .orElseThrow(
                         () -> new ApiException(401, "INVALID_REFRESH_TOKEN", "Refresh token is expired or revoked."));
@@ -65,14 +68,21 @@ public class AccountService {
 
     /** Adds a restaurant or rider. */
     @Transactional
-    public Map<String, Object> createActor(Map<String, Object> body) {
-        String code = Json.text(body, "role");
-        ApiException.require(CREATED_BY_ADMIN.contains(code), 400, "INVALID_ROLE", "Choose restaurant or rider.");
-        var role = Role.valueOf(code.toUpperCase(Locale.ROOT));
-        UUID id = accounts.saveAndFlush(newAccount(body, role)).id;
-        if (role == Role.RIDER) orders.addRider(id, Json.integer(body, "capacity", 2, 1, 10), false);
-        else orders.addRestaurant(id, Json.number(body, "lat", -85, 85), Json.number(body, "lng", -180, 180), false);
-        return Json.map("id", id, "role", code);
+    public ActorCreated createActor(NewActor actor) {
+        var role = Checks.valid(actor).role();
+        ApiException.require(CREATED_BY_ADMIN.contains(role), 400, "INVALID_ROLE", "Choose restaurant or rider.");
+        if (role == Role.RESTAURANT) {
+            requirePresent(actor.lat(), "lat");
+            requirePresent(actor.lng(), "lng");
+        }
+        UUID id = accounts.saveAndFlush(newAccount(role, actor.email(), actor.password(), actor.phone())).id;
+        if (role == Role.RIDER) orders.addRider(id, actor.capacity(), false);
+        else orders.addRestaurant(id, actor.lat(), actor.lng(), false);
+        return new ActorCreated(new AccountId(role, id), role);
+    }
+
+    private static void requirePresent(Double value, String field) {
+        if (value == null) throw ApiException.invalid(field, "INVALID_INPUT", field + " is required.");
     }
 
     @Transactional
@@ -83,10 +93,8 @@ public class AccountService {
                     Account.withPassword(Role.ADMIN, normalized(email), passwords.encode(password), null));
     }
 
-    private Account newAccount(Map<String, Object> body, Role role) {
-        String email = normalized(Json.text(body, "email"));
-        String password = Json.text(body, "password");
-        String phone = Json.str(body.get("phone"));
+    private Account newAccount(Role role, String address, String password, String phone) {
+        String email = normalized(address);
         requireUsable(password);
         ApiException.require(
                 email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$") && email.length() <= 254,
@@ -98,22 +106,17 @@ public class AccountService {
         return Account.withPassword(role, email, passwords.encode(password), phone);
     }
 
-    private Map<String, Object> credentials(Account account) {
+    private Credentials credentials(Account account) {
         byte[] bytes = new byte[48];
         new SecureRandom().nextBytes(bytes);
         String refreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         sessions.save(new RefreshSession(hash(refreshToken), account.id));
-        return Json.map(
-                "access_token",
-                tokens.issue(account.id.toString(), account.role.code(), account.evaluation, ACCESS_TOKEN_SECONDS),
-                "refresh_token",
+        return new Credentials(
+                tokens.issue(account.id, account.role, account.evaluation, ACCESS_TOKEN_SECONDS),
                 refreshToken,
-                "expires_in",
                 ACCESS_TOKEN_SECONDS,
-                "id",
-                account.id,
-                "role",
-                account.role.code());
+                new AccountId(account.role, account.id),
+                account.role);
     }
 
     private static String normalized(String email) {

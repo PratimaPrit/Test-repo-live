@@ -5,7 +5,7 @@ import { useTracking } from '../lib/hooks.js';
 import { KITCHEN } from '../lib/kitchen.js';
 import { Icon } from '../parts/icons.jsx';
 import Map from '../parts/Map.jsx';
-import { Action, Dialog, Empty, notify } from '../parts/ui.jsx';
+import { Action, Dialog, Empty, Link, notify } from '../parts/ui.jsx';
 
 const STEPS = [
   ['PLACED', 'Order placed'],
@@ -23,7 +23,7 @@ export default function Order({ id, session }) {
 
   if (!order) {
     return error
-      ? <Empty title="We can't show this order"><p>{error}</p><a className="button primary" href="#/">Back to the menu</a></Empty>
+      ? <Empty title="We can't show this order"><p>{error}</p><Link className="button primary" href="/">Back to the menu</Link></Empty>
       : <p className="quiet page" role="status">Loading your order…</p>;
   }
 
@@ -80,7 +80,7 @@ export default function Order({ id, session }) {
           {['PLACED', 'ACCEPTED'].includes(order.status) && (
             <button type="button" className="button quiet-button" onClick={() => setCancelling(true)}>Cancel order</button>
           )}
-          {!open && <a className="button primary" href="#/">Order again</a>}
+          {!open && <Link className="button primary" href="/">Order again</Link>}
         </section>
 
         <Help id={id} token={token} />

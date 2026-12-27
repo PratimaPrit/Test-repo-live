@@ -15,32 +15,25 @@ interface OfferRepository extends JpaRepository<Offer, UUID> {
     @Query("select o.orderId from Offer o where o.id = :id and o.riderId = :riderId")
     Optional<UUID> orderOf(UUID id, UUID riderId);
 
-    @Query("select o.id from Offer o where o.orderId = :orderId and o.status = PENDING")
-    List<UUID> pendingFor(UUID orderId);
-
     @Query("select o.id from Offer o where o.riderId = :riderId and o.status = PENDING")
     List<UUID> pendingWith(UUID riderId);
 
     boolean existsByOrderIdAndStatus(UUID orderId, OfferStatus status);
 
-    boolean existsByOrderIdAndRiderIdAndStatusInAndFinishedAtAfter(
-            UUID orderId, UUID riderId, Collection<OfferStatus> statuses, Instant after);
+    /** Riders whose offer for this order recently ended this way. */
+    @Query(
+            "select o.riderId from Offer o where o.orderId = :orderId and o.status in :statuses and o.finishedAt > :after")
+    Set<UUID> ridersWho(Collection<OfferStatus> statuses, UUID orderId, Instant after);
 
     long countByRiderIdAndStatus(UUID riderId, OfferStatus status);
 
-    interface Open {
-        UUID getOfferId();
-
-        UUID getOrderId();
-    }
-
     @Query("""
-        select f.id as offerId, f.orderId as orderId from Offer f join Order o on o.id = f.orderId
+        select new com.tomato.fulfillment.domain.OpenOffer(f.id, f.orderId) from Offer f join Order o on o.id = f.orderId
         where f.riderId = :riderId and f.status = PENDING
           and f.expiresAt > function(clock_timestamp as Instant) and o.evaluation = :evaluation
         order by f.createdAt
         """)
-    List<Open> openFor(UUID riderId, boolean evaluation);
+    List<OpenOffer> openFor(UUID riderId, boolean evaluation);
 
     /** Whether the offer can still be accepted. */
     @Query(

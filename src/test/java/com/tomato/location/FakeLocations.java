@@ -1,8 +1,8 @@
 package com.tomato.location;
 
-import com.tomato.common.Json;
+import com.tomato.common.id.RiderId;
 import java.time.Instant;
-import java.util.*;
+import java.util.UUID;
 
 /** Rider positions set by the test. */
 public class FakeLocations extends RiderLocations {
@@ -14,19 +14,8 @@ public class FakeLocations extends RiderLocations {
     }
 
     @Override
-    public Map<String, Object> of(UUID rider, boolean eval) {
-        return Json.map(
-                "rider_id",
-                rider.toString(),
-                "online",
-                online,
-                "stale",
-                !online,
-                "observed_at",
-                Instant.now().toString(),
-                "lat",
-                lat,
-                "lng",
-                lng);
+    public RiderPosition of(UUID rider, boolean eval) {
+        var seen = online ? Instant.now() : Instant.now().minus(RiderPosition.SILENCE_LIMIT);
+        return RiderPosition.seen(RiderId.of(rider), lat, lng, seen);
     }
 }

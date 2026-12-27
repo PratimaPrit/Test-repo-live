@@ -1,9 +1,10 @@
 package com.tomato.support.domain;
 
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.*;
 
 /** One change of a ticket, and who made it. */
 @Entity
@@ -11,7 +12,7 @@ import org.hibernate.annotations.Immutable;
 @Immutable
 class TicketAudit {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     @Column(nullable = false)

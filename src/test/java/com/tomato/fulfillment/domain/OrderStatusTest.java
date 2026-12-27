@@ -1,8 +1,9 @@
 package com.tomato.fulfillment.domain;
 
-import static com.tomato.fulfillment.domain.OrderStatus.*;
+import static com.tomato.fulfillment.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.tomato.fulfillment.OrderStatus;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 

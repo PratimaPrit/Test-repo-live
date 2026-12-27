@@ -26,13 +26,12 @@ public class MockProvider {
     public void receive(byte[] body, String signature) {
         ApiException.require(enabled, 404, "NOT_FOUND", "Endpoint is disabled.");
         Signatures.mock(signature, body, secret, System.currentTimeMillis() / 1000);
-        var event = Json.read(new String(body, StandardCharsets.UTF_8));
-        String id = Json.text(event, "id");
-        ApiException.require(id.length() <= 200, 400, "INVALID_INPUT", "Event ID is too long.");
+        var event = Checks.valid(Json.read(new String(body, StandardCharsets.UTF_8), PaymentEvent.class));
         ApiException.require(
-                "payment.succeeded".equals(event.get("type")), 400, "INVALID_EVENT", "Unsupported payment event.");
-        var data = Json.object(event, "data");
-        boolean applied = paymentService.apply(id, Json.id(Json.id(data, "order_id")), Money.paise(data, "amount"));
+                "payment.succeeded".equals(event.type()), 400, "INVALID_EVENT", "Unsupported payment event.");
+        var paid = event.data();
+        boolean applied =
+                paymentService.apply(event.id(), paid.order_id().uuid(), Money.paise(paid.amount(), "amount"));
         ApiException.require(applied, 409, "WEBHOOK_REPLAY", "This webhook event was already processed.");
     }
 }

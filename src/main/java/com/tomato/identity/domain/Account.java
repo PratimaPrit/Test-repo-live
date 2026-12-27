@@ -1,10 +1,12 @@
 package com.tomato.identity.domain;
 
 import com.tomato.common.Times;
+import com.tomato.common.security.Role;
 import jakarta.persistence.*;
+import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.*;
 
 /** An account that can sign in. */
 @Entity
@@ -12,7 +14,7 @@ import org.hibernate.annotations.DynamicUpdate;
 @DynamicUpdate
 class Account {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     UUID id;
 
     String email;

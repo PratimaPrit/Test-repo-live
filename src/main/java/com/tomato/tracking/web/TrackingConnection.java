@@ -1,6 +1,7 @@
 package com.tomato.tracking.web;
 
 import com.tomato.tracking.domain.TrackingAccess;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
@@ -14,7 +15,7 @@ class TrackingConnection {
     final AtomicBoolean busy = new AtomicBoolean();
     volatile boolean subscribed = false;
     volatile boolean dirty = true;
-    volatile String riderId;
+    volatile UUID riderId;
     volatile long version = -1;
     volatile long lastRefresh = 0;
     volatile long lastPong = System.currentTimeMillis();

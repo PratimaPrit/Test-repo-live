@@ -1,6 +1,6 @@
 package com.tomato.fulfillment.domain;
 
-enum OfferStatus {
+public enum OfferStatus {
     PENDING,
     ACCEPTED,
     EXPIRED,

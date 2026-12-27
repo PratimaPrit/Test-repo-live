@@ -1,7 +1,8 @@
 package com.tomato.support.domain;
 
 import com.tomato.common.*;
-import com.tomato.common.security.Actor;
+import com.tomato.common.id.*;
+import com.tomato.common.security.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,56 +19,39 @@ public class TicketService {
         this.tools = tools;
     }
 
-    public Map<String, Object> open(String orderId, String message, Actor customer) {
-        customer.require("customer");
-        ApiException.require(message.length() <= 2000, 400, "INVALID_INPUT", "Message is too long.");
-        tools.execute("get_order", orderId, customer);
-        var ticket = tickets.save(new Ticket(Json.id(orderId), customer, message));
-        return Json.map(
-                "id",
-                ticket.id,
-                "order_id",
+    public TicketOpened open(OrderId orderId, String message, Actor customer) {
+        customer.require(Role.CUSTOMER);
+        tools.order(orderId, customer);
+        var ticket = tickets.save(new Ticket(orderId.uuid(), customer, message));
+        return new TicketOpened(
+                TicketId.of(ticket.id),
                 orderId,
-                "status",
-                ticket.status.name(),
-                "message",
+                ticket.status,
                 "Your request is recorded. This does not cancel or refund the order.");
     }
 
-    public Map<String, Object> read(String id, Actor reader) {
-        reader.require("customer", "admin");
-        var ticket = tickets.findById(Json.id(id)).orElseThrow(ApiException::notFound);
-        reader.self(ticket.customerId.toString());
+    public TicketView read(UUID id, Actor reader) {
+        reader.require(Role.CUSTOMER, Role.ADMIN);
+        var ticket = tickets.findById(id).orElseThrow(ApiException::notFound);
+        reader.self(ticket.customerId);
         return ticket.toView();
     }
 
-    public Map<String, Object> latest(Actor admin) {
-        admin.require("admin");
-        return Json.map(
-                "tickets",
-                tickets.findTop100ByOrderByCreatedAtDesc().stream()
-                        .map(Ticket::toView)
-                        .toList());
+    public List<TicketView> latest(Actor admin) {
+        admin.require(Role.ADMIN);
+        return tickets.findTop100ByOrderByCreatedAtDesc().stream()
+                .map(Ticket::toView)
+                .toList();
     }
 
     @Transactional
-    public Map<String, Object> update(String id, String status, String note, Actor admin) {
-        admin.require("admin");
-        ApiException.require(note.length() <= 2000, 400, "INVALID_INPUT", "Note is too long.");
-        var ticket = tickets.findLockedById(Json.id(id)).orElseThrow(ApiException::notFound);
-        ticket.status = parse(status);
+    public TicketView update(UUID id, TicketStatus status, String note, Actor admin) {
+        admin.require(Role.ADMIN);
+        var ticket = tickets.findLockedById(id).orElseThrow(ApiException::notFound);
+        ticket.status = status;
         ticket.resolution = note;
         ticket.updatedAt = Times.now();
-        audits.save(new TicketAudit(ticket, Json.id(admin.id())));
+        audits.save(new TicketAudit(ticket, admin.id()));
         return ticket.toView();
-    }
-
-    private static TicketStatus parse(String status) {
-        try {
-            return TicketStatus.valueOf(status);
-        } catch (IllegalArgumentException e) {
-            throw ApiException.invalid(
-                    "status", "INVALID_INPUT", "status must be one of " + Arrays.toString(TicketStatus.values()) + ".");
-        }
     }
 }

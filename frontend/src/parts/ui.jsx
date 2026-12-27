@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { navigate } from '../lib/hooks.js';
 import { Icon } from './icons.jsx';
 
 /** Shows a short message at the bottom of the page. */
@@ -22,6 +23,16 @@ export function Notices() {
     };
   }, []);
   return <div className="notices" role="status">{text && <p className="notice">{text}</p>}</div>;
+}
+
+/** A link to a page of the site. Opening it in a new tab still works. */
+export function Link({ href, ...rest }) {
+  function open(event) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(href);
+  }
+  return <a href={href} onClick={open} {...rest} />;
 }
 
 /** A button that waits for its action. */

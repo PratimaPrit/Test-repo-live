@@ -1,8 +1,8 @@
 package com.tomato.fulfillment.domain;
 
 import com.tomato.common.Times;
-import com.tomato.fulfillment.RefundDue;
-import java.util.*;
+import com.tomato.fulfillment.*;
+import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +20,7 @@ public class OrderPaymentService {
         this.announcer = announcer;
     }
 
-    public Map<String, Object> hold(UUID orderId) {
+    public OrderView hold(UUID orderId) {
         return lock.locked(orderId, OrderMapper::toView);
     }
 

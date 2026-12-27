@@ -2,23 +2,12 @@ package com.tomato.common.web;
 
 import static io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED;
 
+import com.tomato.common.ApiException;
 import io.swagger.v3.oas.annotations.media.Schema;
-import java.util.*;
+import java.util.Map;
 
-/** Schemas shared by the API docs. */
-public final class Docs {
-    private Docs() {}
-
-    public record Point(
-            @Schema(requiredMode = REQUIRED, example = "12.9716")
-            double lat,
-
-            @Schema(requiredMode = REQUIRED, example = "77.5946")
-            double lng) {}
-
-    public record ErrorResponse(
-            @Schema(requiredMode = REQUIRED) ErrorBody error) {}
-
+/** The error format of the API. */
+public record ErrorResponse(@Schema(requiredMode = REQUIRED) ErrorBody error) {
     public record ErrorBody(
             @Schema(requiredMode = REQUIRED, description = "Stable machine-readable code", example = "INVALID_INPUT")
             String code,
@@ -32,4 +21,16 @@ public final class Docs {
             Map<String, String> details,
 
             @Schema(requiredMode = REQUIRED) String request_id) {}
+
+    public static ErrorResponse of(ApiException error, String requestId) {
+        return new ErrorResponse(new ErrorBody(
+                error.code,
+                error.getMessage(),
+                error.field == null ? Map.of() : Map.of("field", error.field),
+                requestId));
+    }
+
+    public static ErrorResponse of(String code, String message, String requestId) {
+        return new ErrorResponse(new ErrorBody(code, message, Map.of(), requestId));
+    }
 }
