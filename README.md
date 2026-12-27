@@ -7,11 +7,13 @@ Food delivery backend that gives every ready order to exactly one nearby rider a
 ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.0-6db33f)
 ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169e1)
 
+**[Try it live](https://friday-rush.up.railway.app)** · [API reference](https://friday-rush.up.railway.app/docs) · [Health](https://friday-rush.up.railway.app/health)
+
 ![A customer follows the rider on a map, with the time left until delivery](docs/images/tracking.png)
 
 On a Friday evening, hundreds of orders become ready at once and all want the same few riders. Tomato gives each order to one rider, never gives a rider more than they can carry, and shows the customer where the food is. PostgreSQL enforces the first two rules, so they hold with any number of workers.
 
-In our load test on a laptop, 100 riders delivered 300 orders in under 95 seconds, and no order ever had two riders. You can [run it yourself](#testing).
+In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
 [Quick start](#quick-start) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Project status](#project-status) · [Contributing](#contributing)
 
@@ -27,6 +29,8 @@ In our load test on a laptop, 100 riders delivered 300 orders in under 95 second
 
 ## Quick start
 
+To look around without installing anything, open the [live site](https://friday-rush.up.railway.app). To run Tomato on your own computer, read on.
+
 You need [Docker](https://docs.docker.com/get-docker/) with Compose v2.
 
 ```bash
@@ -39,7 +43,7 @@ awk -F= '/=change-me$/{c="openssl rand -hex 24"; c|getline s; close(c); $0=$1"="
 docker compose up --build -d --wait
 ```
 
-Tomato now runs at http://localhost:8080. `/health` says `UP` when everything works, and `/docs` lists every endpoint.
+Tomato now runs at http://localhost:8080. [`/health`](http://localhost:8080/health) says `UP` when everything works, and [`/docs`](http://localhost:8080/docs) lists every endpoint.
 
 To order something in the browser, start the website too. It needs Node 22.18 or newer.
 
@@ -59,10 +63,10 @@ Something doesn't work? See [Troubleshooting](docs/running.md#troubleshooting).
 
 ## Try the API
 
-Test accounts come with tokens, so you don't have to sign anyone up:
+This works against the live server. Test accounts come with tokens, so you don't have to sign anyone up:
 
 ```bash
-curl -X POST http://localhost:8080/api/eval/actors -H "Content-Type: application/json" \
+curl -X POST https://friday-rush.up.railway.app/api/eval/actors -H "Content-Type: application/json" \
   -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":28.6139,"lng":77.2090},"rider_capacity":2}'
 ```
 
@@ -94,7 +98,7 @@ Send a token as `Authorization: Bearer <token>`. An order then goes through thes
 Tracking uses a WebSocket. Browsers can't send a token when they open one, so you trade it for a ticket first.
 
 1. `POST /api/tracking/tickets` with `{"order_id": "<id>"}`. The ticket works once, for 60 seconds.
-2. Open `ws://localhost:8080/ws/tracking?ticket=<ticket>`.
+2. Open `wss://friday-rush.up.railway.app/ws/tracking?ticket=<ticket>`, or `ws://localhost:8080/ws/tracking?ticket=<ticket>` on your own computer.
 3. Send `{"type": "subscribe", "order_id": "<id>"}`.
 4. Read the events:
 
@@ -159,7 +163,7 @@ The simulator runs against a running system:
 python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # Friday evening
 ```
 
-It fails if an order ever has two riders.
+It fails if an order ever has two riders. Add `--base https://friday-rush.up.railway.app` to run it against the live server.
 
 CI runs both on every push, against the same Docker setup.
 

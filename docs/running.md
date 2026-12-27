@@ -39,7 +39,33 @@ To grow, run several copies behind a load balancer, with the same PostgreSQL, Re
 
 ### The website
 
-To host it, serve `frontend/dist`, send `/api` and `/ws` to the API, and answer every other unknown path with `index.html`.
+`frontend/Dockerfile` builds a small server for it. The server hands out the website and passes `/api`, `/ws`, `/docs` and `/health` on to the backend, so both share one address. Set `API_ADDRESS` to the backend, for example `app:8080`.
+
+### Railway
+
+The [live site](https://friday-rush.up.railway.app) runs on [Railway](https://railway.com) as five services. Only `web` has a public address:
+
+| Service | Built from | Volume |
+|---|---|---|
+| `web` | `frontend/Dockerfile` | none |
+| `app` | `Dockerfile` | none |
+| `postgres` | `postgres:17.7-alpine` | `/var/lib/postgresql/data` |
+| `redis` | `redis:8.4.0-alpine` | `/data` |
+| `rabbitmq` | `rabbitmq:4.2.2-management-alpine` | `/var/lib/rabbitmq` |
+
+The settings are the ones in `compose.yaml`, with these differences:
+
+- `app` reaches the others at `postgres.railway.internal`, `redis.railway.internal` and `rabbitmq.railway.internal`.
+- `ALLOWED_ORIGINS` is the public address, and `TRUSTED_PROXY_ADDRESSES` is `web.railway.internal`.
+- `PGDATA` is a folder inside the volume, `/var/lib/postgresql/data/pgdata`.
+- `RABBITMQ_NODENAME` is `rabbit@localhost`, so the queue survives a restart.
+
+To put a new version online:
+
+```bash
+railway up --service app
+railway up --service web
+```
 
 ## Running without Docker
 
