@@ -15,7 +15,7 @@ Tomato gives each order to one rider, never gives a rider more than they can car
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
-[Quick start](#quick-start) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Test logins](#test-logins) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Feature status](#feature-status) · [Contributing](#contributing)
 
 ## Features
 
@@ -61,9 +61,26 @@ Open http://localhost:5173 and order something as **Customer**. Then accept it a
 
 Something doesn't work? See [Troubleshooting](docs/running.md#troubleshooting).
 
+## Test logins
+
+The website needs no login: it creates its own test customer, restaurant and rider for every visitor. For the API on the live server, use these accounts:
+
+| Role | Email | Password |
+|---|---|---|
+| Customer | `customer@tomato.demo` | `tomato-demo-2026` |
+| Restaurant | `restaurant@tomato.demo` | `tomato-demo-2026` |
+| Rider | `rider@tomato.demo` | `tomato-demo-2026` |
+
+```bash
+curl -X POST https://friday-rush.up.railway.app/api/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"customer@tomato.demo","password":"tomato-demo-2026"}'
+```
+
+The administrator can change real data, so that login isn't public. On your own computer, it's `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+
 ## Try the API
 
-This works against the live server. Test accounts come with tokens, so you don't have to sign anyone up:
+Automated tests can get any number of accounts at once, each with its token:
 
 ```bash
 curl -X POST https://friday-rush.up.railway.app/api/eval/actors -H "Content-Type: application/json" \
@@ -167,7 +184,21 @@ It fails if an order ever has two riders. Add `--base https://friday-rush.up.rai
 
 CI runs both on every push, against the same Docker setup.
 
-## How we used AI
+## Feature status
+
+| | Feature | Status |
+|---|---|---|
+| M1 | Sign-in, four roles, validation, one error format | Done |
+| M2 | Order state machine, idempotent order creation | Done |
+| M3 | Rider positions in Redis GEO, offline after 60 seconds | Done |
+| M4 | Dispatch with 30-second offers, safe with several workers | Done |
+| M5 | Live tracking with a changing ETA | Done |
+| M6 | Signed mock payment webhook | Done |
+| M7 | AI support and delay reasons | Done, needs an AI key |
+| G1, G2 | Dispatch race tests, load simulator | Done |
+| Bonus | Two orders on one route, surge-aware assignment, rate limits | Done |
+
+## AI usage log
 
 | Step | What AI did |
 |---|---|

@@ -5,6 +5,7 @@ This document explains how Tomato is built and why. Read it before you change th
 - [The problem](#the-problem)
 - [Bird's eye view](#birds-eye-view)
 - [Code map](#code-map)
+- [Data model](#data-model)
 - [Rules that always hold](#rules-that-always-hold)
 - [Life of an order](#life-of-an-order)
 - [Dispatch](#dispatch)
@@ -104,6 +105,66 @@ Sometimes news has to travel against an arrow. Fulfillment doesn't know that pay
 | talks to the AI model, and checks what it chose | `SupportModelClient`, `SupportAnswerService` |
 | checks tokens and rate limits | `RequestFilter` |
 | turns errors into answers | `ErrorHandler` |
+
+## Data model
+
+Every module has its own schema in PostgreSQL. These are the tables an order touches:
+
+```mermaid
+erDiagram
+    accounts ||--o{ refresh_sessions : "signs in with"
+    accounts |o..o{ orders : places
+    restaurants ||--o{ menu_items : sells
+    restaurants ||--o{ orders : cooks
+    riders |o--o{ orders : delivers
+    orders ||--o{ offers : "is offered in"
+    riders ||--o{ offers : gets
+    offers ||--o| assignments : "becomes, if accepted"
+    orders ||--o{ assignments : has
+    riders ||--o{ assignments : has
+    orders ||--o{ order_events : "is logged in"
+    orders ||--o{ idempotent_requests : "was created by"
+    orders ||..o| payments : "is paid by"
+    payments ||--o| refunds : "is paid back by"
+    orders ||..o{ tickets : "is asked about in"
+
+    orders {
+        uuid id PK
+        uuid restaurant_id FK
+        uuid rider_id FK
+        text status
+        text payment_status
+        bigint total_paise
+        jsonb cart
+        bigint version
+    }
+    riders {
+        uuid id PK
+        int capacity
+        int reserved
+        int assigned
+    }
+    offers {
+        uuid id PK
+        text status
+        timestamptz expires_at
+    }
+    assignments {
+        uuid id PK
+        text status
+    }
+```
+
+A dotted line crosses from one module to another. The database doesn't check those links, because a module only knows its own tables.
+
+| Choice | Why |
+|---|---|
+| Money is a whole number of paise | No rounding mistakes |
+| `riders` counts reserved and assigned orders | One check in the table keeps a rider within capacity |
+| `orders.version` goes up with every change | Tracking can tell old news from new |
+| The cart is saved inside the order | A later price change doesn't touch old orders |
+
+Three tables stand alone: `outbox` holds messages to send, `provider_events` the payment events already seen, and `tool_audit` what the AI looked up. `ticket_audit` keeps the history of each ticket. Rider positions aren't here at all, because they live in Redis.
 
 ## Rules that always hold
 
