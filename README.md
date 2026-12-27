@@ -62,11 +62,13 @@ The tables appear by themselves on the first start. Next time you only need the 
 
 There are two ways in.
 
-**Click through it.** This small page lets you play the customer, the restaurant and the rider, with everyone on a map. Open http://127.0.0.1:5173 after:
+**Click through it.** The website has a screen for everyone: customers order and follow their food on a map, the restaurant works through its orders and edits the menu, and the rider takes deliveries. Open http://localhost:5173 after:
 
 ```bash
-cd frontend && npm install && npm run build && npm run preview -- --host 127.0.0.1 --port 5173
+cd frontend && npm install && npm run build && npm run preview -- --port 5173
 ```
+
+Order something, then switch to "Restaurant" and "Rider" at the top to move it along. A red number shows where somebody is waiting. While the site is open, the rider rides by itself.
 
 **Or call it.** http://localhost:8080/docs lists every endpoint with its request body.
 

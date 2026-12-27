@@ -50,6 +50,18 @@ public class OrderQueryService {
         return orders.latestOf(customerId);
     }
 
+    /** The newest orders of a customer, restaurant or rider. */
+    public List<Map<String, Object>> ordersOf(Actor actor) {
+        actor.require("customer", "restaurant", "rider");
+        var id = Json.id(actor.id());
+        var found = actor.is("customer")
+                ? orders.findTop50ByCustomerIdOrderByCreatedAtDesc(id)
+                : actor.is("restaurant")
+                        ? orders.findTop50ByRestaurantIdOrderByCreatedAtDesc(id)
+                        : orders.findTop50ByRiderIdOrderByCreatedAtDesc(id);
+        return found.stream().map(OrderMapper::toView).toList();
+    }
+
     public Map<String, Object> view(String orderId) {
         return OrderMapper.toView(find(orderId));
     }

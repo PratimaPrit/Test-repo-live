@@ -44,6 +44,16 @@ class OrderController {
                 .body(placed.order());
     }
 
+    @Operation(summary = "Your newest 50 orders, as customer, restaurant or rider")
+    @ApiResponse(
+            responseCode = "200",
+            description = "The orders, newest first",
+            content = @Content(schema = @Schema(implementation = ApiSchemas.Orders.class)))
+    @GetMapping("/api/orders")
+    Map<String, Object> list(HttpServletRequest request) {
+        return Json.map("orders", queryService.ordersOf(Actor.from(request)));
+    }
+
     @Operation(summary = "Read an order with its rider and ETA")
     @ApiResponse(
             responseCode = "200",

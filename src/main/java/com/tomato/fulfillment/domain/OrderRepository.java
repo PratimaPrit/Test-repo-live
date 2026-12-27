@@ -15,6 +15,12 @@ interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("select o.id from Order o where o.customerId = :customerId order by o.createdAt desc limit 1")
     Optional<UUID> latestOf(UUID customerId);
 
+    List<Order> findTop50ByCustomerIdOrderByCreatedAtDesc(UUID customerId);
+
+    List<Order> findTop50ByRestaurantIdOrderByCreatedAtDesc(UUID restaurantId);
+
+    List<Order> findTop50ByRiderIdOrderByCreatedAtDesc(UUID riderId);
+
     /** Orders the rider carries, in delivery order. */
     @Query(
             "select o from Order o where o.riderId = :riderId and o.status in (READY, PICKED_UP) order by o.routePosition, o.createdAt")

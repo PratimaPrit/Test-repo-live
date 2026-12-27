@@ -88,6 +88,8 @@ final class ApiSchemas {
             @Schema(nullable = true, description = "Only when reading a single order")
             RiderPosition rider) {}
 
+    record Orders(List<Order> orders) {}
+
     record RiderPosition(
             UUID rider_id,
             Double lat,

@@ -450,6 +450,22 @@ class DispatchRaceIT extends PostgresTest {
     }
 
     @Test
+    void everyoneListsOnlyTheirOwnOrdersNewestFirst() {
+        String first = assigned(), second = placed();
+        assertEquals(List.of(second, first), listed(customer()));
+        assertEquals(List.of(second, first), listed(restaurant()));
+        assertEquals(List.of(first), listed(rider(rider)));
+        assertEquals(List.of(), listed(rider(UUID.randomUUID().toString())));
+        assertEquals(403, assertThrows(ApiException.class, () -> listed(admin())).status);
+    }
+
+    List<String> listed(Actor actor) {
+        return queryService.ordersOf(actor).stream()
+                .map(order -> order.get("id").toString())
+                .toList();
+    }
+
+    @Test
     void aStatusIsReachedOnlyOnce() {
         String id = assigned();
         orderService.changeStatus(id, "PICKED_UP", "test", rider(rider));

@@ -1,5 +1,5 @@
 {
-    "name": "tomato-test-ui",
+    "name": "tomato-web",
     "private": true,
     "version": "1.0.0",
     "type": "module",
@@ -9,6 +9,8 @@
         "preview": "vite preview --configLoader native"
     },
     "dependencies": {
+        "@fontsource-variable/bricolage-grotesque": "^6.0.1",
+        "@fontsource-variable/figtree": "^6.0.0",
         "leaflet": "^1.9.4",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
