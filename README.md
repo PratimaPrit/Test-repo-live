@@ -15,7 +15,7 @@ Tomato gives each order to one rider, never gives a rider more than they can car
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
-[Quick start](#quick-start) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Project status](#project-status) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Try the API](#try-the-api) · [Live tracking](#live-tracking) · [How it works](#how-it-works) · [Testing](#testing) · [Contributing](#contributing)
 
 ## Features
 
@@ -167,23 +167,7 @@ It fails if an order ever has two riders. Add `--base https://friday-rush.up.rai
 
 CI runs both on every push, against the same Docker setup.
 
-## Project status
-
-Built for a hackathon. The codes are the ones from its brief.
-
-| | Feature | Status |
-|---|---|---|
-| M1 | Sign-in, four roles, validation, one error format | Done |
-| M2 | Order state machine, idempotent order creation | Done |
-| M3 | Rider positions in Redis GEO, offline after 60 seconds | Done |
-| M4 | Dispatch with 30-second offers, safe with several workers | Done |
-| M5 | Live tracking with a changing ETA | Done |
-| M6 | Signed mock payment webhook | Done |
-| M7 | AI support and delay reasons | Done, needs an AI key |
-| G1, G2 | Dispatch race tests, load simulator | Done |
-| Bonus | Two orders on one route, surge-aware assignment, rate limits | Done |
-
-### How we used AI
+## How we used AI
 
 | Step | What AI did |
 |---|---|
