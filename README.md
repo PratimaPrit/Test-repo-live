@@ -198,4 +198,4 @@ Found a bug or have an idea? Open an [issue](https://github.com/PratimaPrit/Test
 
 ## License
 
-No license has been chosen yet, so all rights are reserved.
+[MIT](LICENSE) © Pratima Prit
