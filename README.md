@@ -11,7 +11,7 @@ Food delivery backend that gives every ready order to exactly one nearby rider a
 
 ![A customer follows the rider on a map, with the time left until delivery](docs/images/tracking.png)
 
-On a Friday evening, hundreds of orders become ready at once and all want the same few riders. Tomato gives each order to one rider, never gives a rider more than they can carry, and shows the customer where the food is. PostgreSQL enforces the first two rules, so they hold with any number of workers.
+Tomato gives each order to one rider, never gives a rider more than they can carry, and shows the customer where the food is. PostgreSQL enforces the first two rules, so they hold with any number of workers.
 
 In our load test, 100 riders delivered 300 orders in under 95 seconds on a laptop and in 101 seconds on the live server. No order ever had two riders. You can [run it yourself](#testing).
 
@@ -160,7 +160,7 @@ You need Java 21, Docker and Python 3.
 The simulator runs against a running system:
 
 ```bash
-python3 scripts/simulator.py --orders 300 --riders 100 --duration 120   # Friday evening
+python3 scripts/simulator.py --orders 300 --riders 100 --duration 120
 ```
 
 It fails if an order ever has two riders. Add `--base https://friday-rush.up.railway.app` to run it against the live server.
