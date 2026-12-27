@@ -1,6 +1,6 @@
 # Architecture
 
-This document explains how Tomato is built and why. Read it before you change the code. To run Tomato, start with the [README](README.md#quick-start).
+This document explains how Tomato is built and why. Read it before you change the code. To run Tomato, start with the [README](README.md#quick-start). To see it, open the [live site](https://friday-rush.up.railway.app) or its [API reference](https://friday-rush.up.railway.app/docs).
 
 - [The problem](#the-problem)
 - [Bird's eye view](#birds-eye-view)
@@ -50,6 +50,8 @@ flowchart LR
 | RabbitMQ | Orders waiting for a rider, news for the tracking screens | Waiting orders are queued again after 5 seconds |
 
 The dotted lines are helpers. Without TomTom, the ETA comes from our own formula. Without AI, support lists the plain facts.
+
+On the [live site](https://friday-rush.up.railway.app), a small web server stands in front. It hands out the website and passes API calls on, and nothing else can be reached from outside. [Running Tomato](docs/running.md#railway) shows the setup.
 
 ## Code map
 
@@ -339,12 +341,13 @@ And these are covered by design and tests:
 
 ## How fast it is
 
-Measured on a laptop, with everything in Docker on the same machine. Compare them with your own runs, not with a data centre.
+Measured on a laptop, with everything in Docker on the same machine, unless the row says otherwise.
 
 | What we did | Result |
 |---|---|
 | One order becomes ready, riders are free | Offer after 0.1 to 0.2 seconds |
 | The load test: 100 riders, 300 orders ready within 15 seconds | Typical order: offer after 2 to 6 seconds. All 300 delivered after 43 to 90 seconds |
+| The same load test against the live site in Singapore, sent from India | All 300 delivered after 101 seconds, no errors |
 | Orders with two riders, in every run | 0 |
 
 `scripts/simulator.py` repeats the load test.

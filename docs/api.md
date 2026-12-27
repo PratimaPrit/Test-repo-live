@@ -1,6 +1,6 @@
 # Using the API
 
-How to call Tomato, with one complete order as an example. Every endpoint with its request and response bodies is at http://localhost:8080/docs. The tracking WebSocket is described in the [README](../README.md#live-tracking).
+How to call Tomato, with one complete order as an example. Every endpoint with its request and response bodies is in the [API reference](https://friday-rush.up.railway.app/docs), or at http://localhost:8080/docs on your own computer. The tracking WebSocket is described in the [README](../README.md#live-tracking).
 
 [One order from start to finish](#one-order-from-start-to-finish) · [Calls](#calls) · [Rules for every call](#rules-for-every-call) · [Order status](#order-status) · [Payment webhook](#payment-webhook) · [Support](#support)
 
@@ -9,7 +9,7 @@ How to call Tomato, with one complete order as an example. Every endpoint with i
 `POST /api/eval/actors` hands out test accounts with tokens, so you don't have to sign anyone up. This takes one order from payment to delivery. It needs `jq` and `openssl`.
 
 ```bash
-API=http://localhost:8080
+API=https://friday-rush.up.railway.app   # or http://localhost:8080
 post() { curl -sS "$API$1" -H "Authorization: Bearer $2" -H "Content-Type: application/json" -d "$3"; }
 
 # A rider, a restaurant and a customer
